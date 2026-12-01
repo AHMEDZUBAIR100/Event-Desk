@@ -10,8 +10,8 @@
 | **TASK-004** | Day 1: Frontend base scaffold & auth pages | Frontend Agent | `DONE` | TASK-003 |
 | **TASK-005** | Day 2: Events schema & endpoints (CRUD, listing, filter) | Database + Backend | `DONE` | TASK-003 |
 | **TASK-006** | Day 2: Frontend event catalogue & detail view | Frontend Agent | `DONE` | TASK-005 |
-| **TASK-007** | Day 3: Booking & Cancellation service with row locking | Backend + Database | `TODO` | TASK-005 |
-| **TASK-008** | Day 3: Concurrency proof test (50 concurrent requests) | Backend Agent | `TODO` | TASK-007 |
+| **TASK-007** | Day 3: Booking & Cancellation service with row locking | Backend + Database | `DONE` | TASK-005 |
+| **TASK-008** | Day 3: Concurrency proof test (50 concurrent requests) | Backend Agent | `DONE` | TASK-007 |
 | **TASK-009** | Day 4: Reviews, WebSockets & Celery background tasks | Backend + Frontend | `TODO` | TASK-007 |
 | **TASK-010** | Day 5: Dashboards, CI integration & full test audit | All | `TODO` | TASK-009 |
 
@@ -47,4 +47,16 @@
 - Frontend checks: `cd frontend && npm run lint && npm run typecheck && npm run build` → **passed**.
 - Protected routes in `frontend/middleware.ts` cover `/bookings`, `/notifications`, `/dashboard`, and `/admin`.
 - Ready to begin **Day 3 (`TASK-007` & `TASK-008`)**.
+
+## Day 3 Verification (2026-12-01)
+
+- Backend lint & format: `cd backend && .venv/bin/ruff check . && .venv/bin/ruff format --check .` → **passed** (`71 files already formatted`).
+- Backend full test suite: `cd backend && .venv/bin/python -m pytest -q` → **154 passed in 60.03s**, including `tests/test_bookings/` (17 tests):
+  - `test_50_concurrent_bookings_never_oversell` (50 concurrent Postgres sessions behind `asyncio.Barrier(50)` for 10 tickets → 10 succeed, 40 return `409`, `tickets_available == 0`, confirmed sum == 10, 10 `BOOKING_CREATE` audit rows).
+  - `test_concurrent_book_and_cancel_keeps_inventory_consistent` (5 concurrent cancellations + 15 concurrent bookings → zero deadlocks, exact ticket conservation).
+  - `test_concurrent_double_cancel_restores_tickets_once` (10 concurrent cancellations of the same booking → tickets restored once, 1 `BOOKING_CANCEL` audit row).
+  - `test_booking_rollback_on_mid_transaction_failure` (mid-transaction error → full rollback of inventory/booking/audit and zero post-commit hook calls).
+- Frontend API types: regenerated `frontend/types/api.ts` from FastAPI OpenAPI schema (`openapi-typescript`).
+- Frontend checks: `cd frontend && npm run lint && npm run typecheck && npm run build` → **passed** (`/events/[id]` interactive booking panel + `/bookings` page with status filters, pagination, and cancel confirmation dialog).
+- Ready to begin **Day 4 (`TASK-009`)**.
 
