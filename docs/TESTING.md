@@ -6,13 +6,14 @@
 
 ## 2. Concurrency Test Requirements (Day 3 Gate)
 To prove zero overselling:
-- Create an event with a limited ticket capacity (e.g., 20 tickets available).
-- Launch 50 concurrent booking requests simultaneously using `asyncio.gather` across multiple tasks.
+- Create a published future event with a limited ticket capacity (e.g., 10 tickets available).
+- Launch 50 concurrent booking requests simultaneously using `asyncio.gather` across 50 independent database sessions behind an `asyncio.Barrier`.
 - Assert:
-  1. Exactly 20 tickets are booked (sum of successful tickets == 20).
-  2. Remaining requests fail gracefully with HTTP 400 (`INSUFFICIENT_TICKETS`).
-  3. `available_tickets` in PostgreSQL ends at exactly 0.
-  4. No deadlocks or unhandled 500 exceptions occur.
+  1. Exactly 10 requests succeed (sum of confirmed `quantity == 10`).
+  2. The remaining 40 requests fail cleanly with HTTP `409 Conflict` (sold out / insufficient tickets).
+  3. `tickets_available` in PostgreSQL ends at exactly `0`.
+  4. No deadlocks or unhandled `500` exceptions occur.
+- Also verify concurrent book + cancel inventory consistency, concurrent double-cancel idempotency, and full transaction rollback (no ghost bookings, ticket loss, audit rows, or post-commit hooks) when an error occurs mid-transaction.
 
 ## 3. Standard Test Execution Commands
 - Run all tests: `pytest backend/tests -v`
