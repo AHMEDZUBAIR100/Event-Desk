@@ -1,5 +1,6 @@
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
+from app.core.security import validate_password_strength
 from app.models.user import UserRole
 from app.schemas.users import UserRead
 
@@ -10,9 +11,9 @@ class RegisterRequest(BaseModel):
     email: EmailStr
     password: str = Field(
         ...,
-        min_length=8,
-        max_length=128,
-        description="Plaintext password (8-128 characters)",
+        description=(
+            "Plaintext password (10-128 characters with uppercase, lowercase, digit, and symbol)"
+        ),
     )
     full_name: str = Field(
         ...,
@@ -21,6 +22,19 @@ class RegisterRequest(BaseModel):
         description="Display name",
     )
     role: UserRole = UserRole.ATTENDEE
+
+    @field_validator("password")
+    @classmethod
+    def check_password_strength(cls, value: str) -> str:
+        return validate_password_strength(value)
+
+    @field_validator("full_name")
+    @classmethod
+    def check_full_name_not_blank(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("Full name cannot be blank.")
+        return stripped
 
 
 class LoginRequest(BaseModel):
