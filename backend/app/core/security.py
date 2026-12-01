@@ -1,4 +1,5 @@
 import hashlib
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -10,6 +11,32 @@ from argon2.exceptions import InvalidHash, VerificationError, VerifyMismatchErro
 from app.core.config import settings
 
 _hasher = PasswordHasher()
+
+PASSWORD_MIN_LENGTH = 10
+PASSWORD_MAX_LENGTH = 128
+
+
+def validate_password_strength(password: str) -> str:
+    """Validates password complexity and lists every missing requirement."""
+    if len(password) > PASSWORD_MAX_LENGTH:
+        raise ValueError(f"Password must be at most {PASSWORD_MAX_LENGTH} characters long.")
+
+    missing: list[str] = []
+    if len(password) < PASSWORD_MIN_LENGTH:
+        missing.append(f"at least {PASSWORD_MIN_LENGTH} characters")
+    if not re.search(r"[A-Z]", password):
+        missing.append("an uppercase letter")
+    if not re.search(r"[a-z]", password):
+        missing.append("a lowercase letter")
+    if not re.search(r"\d", password):
+        missing.append("a digit")
+    if not re.search(r"[^A-Za-z0-9\s]", password):
+        missing.append("a symbol")
+
+    if missing:
+        raise ValueError(f"Password is too weak. Missing: {', '.join(missing)}.")
+
+    return password
 
 
 def hash_password(password: str) -> str:
