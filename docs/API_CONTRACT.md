@@ -255,14 +255,103 @@ Invalid transitions return `409`. A PATCH containing only the event's current st
 
 ---
 
-## 4. Bookings (`/api/v1/bookings`)
+## 4. Bookings (`/api/v1/events/{id}/bookings` & `/api/v1/bookings`)
 
 | Method | Endpoint | Auth Required | Description |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/bookings` | Authenticated (Attendee) | Book tickets (`event_id`, `ticket_count`). Concurrency safe. |
-| `GET` | `/bookings/me` | Authenticated | List current user's bookings. |
-| `GET` | `/bookings/{id}` | Authenticated | View booking details (owner or admin). |
-| `POST` | `/bookings/{id}/cancel` | Authenticated | Cancel booking & release tickets back to pool. |
+| `POST` | `/events/{id}/bookings` | Authenticated | Book tickets (`quantity >= 1`) inside a row-locked (`SELECT ... FOR UPDATE`) transaction. |
+| `GET` | `/bookings/me` | Authenticated | Paginated list of the current user's non-deleted bookings with embedded event summary. |
+| `GET` | `/bookings/{id}` | Owner / Admin | View a single non-deleted booking with embedded event summary. |
+| `DELETE` | `/bookings/{id}` | Owner / Admin | Idempotently cancel a booking and release tickets back to the event pool in one transaction. |
+
+### 4.1 `POST /events/{id}/bookings`
+
+Request (`BookingCreate`):
+
+```json
+{
+  "quantity": 2
+}
+```
+
+- `quantity`: integer `>= 1`.
+- Acquires `SELECT ... FOR UPDATE` on the target `events` row (`deleted_at IS NULL`) inside a single PostgreSQL transaction.
+- Rules:
+  - Missing or soft-deleted event → `404`.
+  - Event `status != published` → `409` (`"Only published events can be booked."`).
+  - Event `starts_at <= now(UTC)` → `409` (`"Cannot book tickets for an event that has already started."`).
+  - `tickets_available == 0` → `409` (`"This event is sold out."`).
+  - `tickets_available < quantity` → `409` (`"Not enough tickets available."`).
+- Decrements `events.tickets_available`, computes `total_price = event.price * quantity`, inserts `Booking` (`status = confirmed`), and writes a `BOOKING_CREATE` row to `audit_logs` in the **same transaction**.
+- Post-commit hooks (notifications and WebSocket availability broadcast) execute only **after** `db.commit()` succeeds (ADR 003).
+- Responses: `201` `BookingRead`, `401`, `404`, `409`, `422`.
+
+### 4.2 `GET /bookings/me`
+
+Query parameters:
+
+| Parameter | Type | Rules |
+| :--- | :--- | :--- |
+| `page` | int | `>= 1`, default `1`. |
+| `size` | int | `1–100`, default `20`. |
+| `status` | enum | Optional: `pending`, `confirmed`, or `cancelled`. |
+
+- Excludes soft-deleted bookings (`deleted_at IS NULL`). Ordered by `created_at DESC, id DESC`.
+- Response `200`:
+
+```json
+{
+  "items": [ { "...BookingRead..." } ],
+  "total": 4,
+  "page": 1,
+  "size": 20
+}
+```
+
+### 4.3 `GET /bookings/{id}`
+
+- Returns `200` `BookingRead` for the booking owner or an `admin`.
+- Returns `403` for other authenticated users, `404` if missing or soft-deleted.
+
+### 4.4 `DELETE /bookings/{id}`
+
+- Cancels a booking owned by the caller (or any booking if caller is `admin`).
+- Acquires row locks in strict global order (`Event` `FOR UPDATE` → `Booking` `FOR UPDATE`) to prevent deadlocks under concurrent bookings and cancellations.
+- **Idempotent**: cancelling an already-`cancelled` booking returns `200` `BookingRead` without releasing tickets a second time, writing a duplicate audit row, or firing post-commit hooks.
+- When transitioning from active (`confirmed`/`pending`) to `cancelled`, restores `events.tickets_available += booking.quantity` and writes `BOOKING_CANCEL` to `audit_logs` in the same transaction; post-commit hooks run only after commit.
+- Responses: `200` `BookingRead`, `401`, `403`, `404`.
+
+### 4.5 Booking response shape (`BookingRead`)
+
+```json
+{
+  "id": "uuid",
+  "user_id": "uuid",
+  "event_id": "uuid",
+  "quantity": 2,
+  "total_price": "398.00",
+  "status": "confirmed",
+  "event": {
+    "id": "uuid",
+    "title": "PyCon 2026",
+    "venue": "Convention Center",
+    "starts_at": "2026-12-01T18:00:00Z",
+    "price": "199.00",
+    "status": "published",
+    "tickets_available": 498,
+    "total_tickets": 500,
+    "category": { "id": "uuid", "name": "Conferences", "slug": "conferences" }
+  },
+  "created_at": "2026-11-15T12:00:00Z",
+  "updated_at": "2026-11-15T12:00:00Z"
+}
+```
+
+`total_price` and `event.price` are serialized as decimal strings. `deleted_at` is never exposed.
+
+### 4.6 Audit actions
+
+`BOOKING_CREATE` and `BOOKING_CANCEL` are written to `audit_logs` in the same database transaction as the inventory mutation.
 
 ---
 
