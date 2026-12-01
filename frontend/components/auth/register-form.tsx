@@ -24,6 +24,16 @@ import { login as loginRequest, register as registerRequest } from "@/lib/api/au
 import { ApiError } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth/auth-provider";
 
+function getMissingPasswordRequirements(password: string): string[] {
+  const missing: string[] = [];
+  if (password.length < 10) missing.push("at least 10 characters");
+  if (!/[A-Z]/.test(password)) missing.push("an uppercase letter");
+  if (!/[a-z]/.test(password)) missing.push("a lowercase letter");
+  if (!/\d/.test(password)) missing.push("a digit");
+  if (!/[^A-Za-z0-9\s]/.test(password)) missing.push("a symbol");
+  return missing;
+}
+
 const registerSchema = z
   .object({
     full_name: z
@@ -34,8 +44,16 @@ const registerSchema = z
     email: z.string().trim().email("Enter a valid email address."),
     password: z
       .string()
-      .min(8, "Use at least 8 characters.")
-      .max(128, "Use 128 characters or fewer."),
+      .max(128, "Use 128 characters or fewer.")
+      .superRefine((value, ctx) => {
+        const missing = getMissingPasswordRequirements(value);
+        if (missing.length > 0) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: `Password is too weak. Missing: ${missing.join(", ")}.`,
+          });
+        }
+      }),
     confirm_password: z.string().min(1, "Confirm your password."),
     role: z.enum(["attendee", "organizer"]),
   })
@@ -165,7 +183,7 @@ export function RegisterForm() {
           </p>
         ) : (
           <p id="password-help" className="text-xs text-muted-foreground">
-            8–128 characters.
+            10–128 characters with uppercase, lowercase, a digit, and a symbol.
           </p>
         )}
       </div>
