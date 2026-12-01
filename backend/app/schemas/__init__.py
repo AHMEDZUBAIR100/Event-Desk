@@ -6,6 +6,12 @@ from app.schemas.auth import (
     RegisterRequest,
     TokenPair,
 )
+from app.schemas.bookings import (
+    BookingCreate,
+    BookingEventSummary,
+    BookingListResponse,
+    BookingRead,
+)
 from app.schemas.events import (
     CategoryCreate,
     CategoryRead,
@@ -29,6 +35,10 @@ from app.schemas.users import AdminUserUpdate, UserRead, UserUpdateMe, UserUpdat
 __all__ = [
     "AdminUserUpdate",
     "AuthResponse",
+    "BookingCreate",
+    "BookingEventSummary",
+    "BookingListResponse",
+    "BookingRead",
     "CategoryCreate",
     "CategoryRead",
     "CategoryRef",
