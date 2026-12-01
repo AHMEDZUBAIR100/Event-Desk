@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import get_current_user, ownership_check, require_role
 from app.db.session import get_db
 from app.models.user import User, UserRole
-from app.schemas.users import AdminUserUpdate, UserRead, UserUpdatePassword
+from app.schemas.users import AdminUserUpdate, UserRead, UserUpdateMe
 from app.users import service
 
 users_router = APIRouter(prefix="/users", tags=["Users"])
@@ -34,17 +34,17 @@ async def get_me(
 @users_router.patch(
     "/me",
     response_model=UserRead,
-    summary="Change current user password",
+    summary="Update current user profile or password",
     status_code=status.HTTP_200_OK,
 )
-async def update_my_password(
-    payload: UserUpdatePassword,
+async def update_me(
+    payload: UserUpdateMe,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> User:
-    """Changes password for the currently authenticated user after verifying the current password."""
+    """Updates display name and/or changes password for the currently authenticated user."""
     ownership_check(current_user.id, current_user)
-    return await service.change_password(db=db, user=current_user, payload=payload)
+    return await service.update_current_user(db=db, user=current_user, payload=payload)
 
 
 @admin_users_router.get(
