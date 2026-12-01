@@ -26,7 +26,8 @@ import { useAuth } from "@/lib/auth/auth-provider";
 import { formatRole, getInitials } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-const navigation = [{ href: "/events", label: "Browse events" }];
+const publicNavigation = [{ href: "/events", label: "Browse events" }];
+const authedNavigation = [{ href: "/bookings", label: "My bookings" }];
 
 function Brand({ onClick }: { onClick?: () => void }) {
   return (
@@ -76,6 +77,10 @@ function UserMenu() {
           </span>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
+        <DropdownMenuItem asChild>
+          <Link href="/bookings">My bookings</Link>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => void logout()}>
           Sign out
         </DropdownMenuItem>
@@ -113,7 +118,12 @@ function AuthActions({ onNavigate }: { onNavigate?: () => void }) {
 
 export function SiteHeader() {
   const pathname = usePathname();
+  const { user } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  const navItems = user
+    ? [...publicNavigation, ...authedNavigation]
+    : publicNavigation;
 
   return (
     <header className="border-b">
@@ -121,7 +131,7 @@ export function SiteHeader() {
         <div className="flex items-center gap-8">
           <Brand />
           <nav className="hidden items-center gap-6 md:flex">
-            {navigation.map((item) => (
+            {navItems.map((item) => (
               <Link
                 key={item.href}
                 href={item.href}
@@ -160,7 +170,7 @@ export function SiteHeader() {
                 </SheetTitle>
               </SheetHeader>
               <nav className="mt-8 flex flex-col gap-1">
-                {navigation.map((item) => (
+                {navItems.map((item) => (
                   <Link
                     key={item.href}
                     href={item.href}
