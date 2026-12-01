@@ -1,8 +1,9 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
+from app.core.security import validate_password_strength
 from app.models.user import UserRole
 
 
@@ -31,9 +32,64 @@ class UserUpdatePassword(BaseModel):
     )
     new_password: str = Field(
         ...,
-        min_length=8,
-        description="New plaintext password (minimum 8 characters)",
+        description=(
+            "New plaintext password (10-128 characters with uppercase, lowercase, digit, and symbol)"
+        ),
     )
+
+    @field_validator("new_password")
+    @classmethod
+    def check_new_password_strength(cls, value: str) -> str:
+        return validate_password_strength(value)
+
+
+class UserUpdateMe(BaseModel):
+    """Schema for authenticated user profile and/or password update."""
+
+    full_name: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=255,
+        description="Updated display name",
+    )
+    old_password: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Current plaintext password (required when changing password)",
+    )
+    new_password: str | None = Field(
+        default=None,
+        description=(
+            "New plaintext password (10-128 characters with uppercase, lowercase, digit, and symbol)"
+        ),
+    )
+
+    @field_validator("full_name")
+    @classmethod
+    def check_full_name_not_blank(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("Full name cannot be blank.")
+        return stripped
+
+    @field_validator("new_password")
+    @classmethod
+    def check_new_password_strength(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return validate_password_strength(value)
+
+    @model_validator(mode="after")
+    def check_update_fields(self) -> "UserUpdateMe":
+        has_old = self.old_password is not None
+        has_new = self.new_password is not None
+        if has_old != has_new:
+            raise ValueError("Both old_password and new_password are required to change password.")
+        if self.full_name is None and not has_new:
+            raise ValueError("Provide at least full_name or a password change.")
+        return self
 
 
 class AdminUserUpdate(BaseModel):
