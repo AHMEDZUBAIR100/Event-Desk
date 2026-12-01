@@ -39,7 +39,8 @@ Request:
 }
 ```
 
-- `password` is 8–128 characters; `full_name` is 1–255 characters.
+- `password` is 10–128 characters and must include an uppercase letter, a lowercase letter, a digit, and a symbol; `422` responses list every missing requirement.
+- `full_name` is 1–255 non-blank characters (leading/trailing whitespace is trimmed).
 - `role` defaults to `attendee`; only `attendee` and `organizer` are accepted.
 - Emails are normalized to lowercase and looked up case-insensitively.
 - A soft-deleted account's email may be reused.
@@ -89,7 +90,7 @@ Request:
 | Method | Endpoint | Auth Required | Description |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/users/me` | Authenticated | Returns current authenticated user profile (`id`, `email`, `full_name`, `role`, `is_active`, `created_at`, `updated_at`, `deleted_at`). |
-| `PATCH` | `/users/me` | Authenticated | Change password (`old_password`, `new_password` ≥ 8 chars). Validates current password, rejects identical new password, and verifies ownership. |
+| `PATCH` | `/users/me` | Authenticated | Update display name (`full_name`) and/or change password (`old_password` + `new_password`, 10–128 chars with upper, lower, digit, and symbol). Rejects empty updates, partial password pairs, wrong current password, or identical new password. |
 | `GET` | `/admin/users` | Admin | List users with pagination (`limit`, `offset`) and `include_deleted` flag (defaults to false, excluding soft-deleted records). |
 | `PATCH` | `/admin/users/{id}` | Admin | Update user `role`, toggle `is_active`, or soft-delete/restore (`deleted_at`, `is_deleted`). Deactivation or soft-delete automatically revokes all active refresh tokens. Records audit trail. |
 
