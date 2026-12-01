@@ -1,6 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-const protectedPrefixes = ["/bookings", "/dashboard", "/admin"];
+const protectedPrefixes = [
+  "/bookings",
+  "/notifications",
+  "/dashboard",
+  "/admin",
+];
 
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
@@ -19,6 +24,8 @@ export const config = {
   matcher: [
     "/bookings",
     "/bookings/:path*",
+    "/notifications",
+    "/notifications/:path*",
     "/dashboard",
     "/dashboard/:path*",
     "/admin",
