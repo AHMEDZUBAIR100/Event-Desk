@@ -20,6 +20,12 @@ export type SortOrder = components["schemas"]["SortOrder"];
 export type CategoryRead = components["schemas"]["CategoryRead"];
 export type TagRead = components["schemas"]["TagRead"];
 
+export type BookingCreate = components["schemas"]["BookingCreate"];
+export type BookingRead = components["schemas"]["BookingRead"];
+export type BookingListResponse = components["schemas"]["BookingListResponse"];
+export type BookingStatus = components["schemas"]["BookingStatus"];
+export type BookingEventSummary = components["schemas"]["BookingEventSummary"];
+
 export type EventQuery = {
   page?: number;
   size?: number;
@@ -32,4 +38,10 @@ export type EventQuery = {
   price_max?: number;
   sort?: EventSortField;
   order?: SortOrder;
+};
+
+export type BookingsQuery = {
+  page?: number;
+  size?: number;
+  status?: BookingStatus;
 };
