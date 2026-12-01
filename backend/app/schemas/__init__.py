@@ -24,7 +24,7 @@ from app.schemas.events import (
     TagRef,
 )
 from app.schemas.health import HealthResponse, ReadinessResponse
-from app.schemas.users import AdminUserUpdate, UserRead, UserUpdatePassword
+from app.schemas.users import AdminUserUpdate, UserRead, UserUpdateMe, UserUpdatePassword
 
 __all__ = [
     "AdminUserUpdate",
@@ -52,5 +52,6 @@ __all__ = [
     "TagRef",
     "TokenPair",
     "UserRead",
+    "UserUpdateMe",
     "UserUpdatePassword",
 ]
