@@ -1,17 +1,34 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import { AlertCircle, ArrowLeft, CalendarDays, MapPin, Tag } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  AlertCircle,
+  ArrowLeft,
+  CalendarDays,
+  CheckCircle2,
+  Loader2,
+  MapPin,
+  Minus,
+  Plus,
+  Tag,
+} from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { useEffect, useState } from "react";
+import { toast } from "sonner";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
+import { createBooking } from "@/lib/api/bookings";
 import { ApiError } from "@/lib/api/client";
 import { getEvent } from "@/lib/api/events";
+import type { BookingRead } from "@/lib/api/types";
+import { useAuth } from "@/lib/auth/auth-provider";
 import {
   formatAvailability,
   formatEventDate,
@@ -22,7 +39,7 @@ function DetailSkeleton() {
   return (
     <div className="page-shell">
       <Skeleton className="h-4 w-24" />
-      <div className="mt-8 grid gap-10 lg:grid-cols-[minmax(0,1fr)_300px]">
+      <div className="mt-8 grid gap-10 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div>
           <Skeleton className="h-5 w-24 rounded-full" />
           <Skeleton className="mt-4 h-9 w-3/4" />
@@ -47,12 +64,58 @@ function DetailSkeleton() {
 export function EventDetail() {
   const params = useParams<{ id: string }>();
   const eventId = params.id;
+  const queryClient = useQueryClient();
+  const { user, status: authStatus } = useAuth();
+
+  const [quantity, setQuantity] = useState(1);
+  const [bookingError, setBookingError] = useState<string | null>(null);
+  const [recentBooking, setRecentBooking] = useState<BookingRead | null>(null);
 
   const query = useQuery({
     queryKey: ["event", eventId],
     queryFn: () => getEvent(eventId),
     enabled: Boolean(eventId),
     retry: false,
+  });
+
+  const availableTickets = query.data?.tickets_available ?? 0;
+
+  useEffect(() => {
+    if (availableTickets > 0) {
+      setQuantity((current) => Math.min(Math.max(1, current), availableTickets));
+    } else {
+      setQuantity(1);
+    }
+  }, [availableTickets]);
+
+  const bookMutation = useMutation({
+    mutationFn: (requestedQuantity: number) =>
+      createBooking(eventId, { quantity: requestedQuantity }),
+    onMutate: () => {
+      setBookingError(null);
+    },
+    onSuccess: (booking) => {
+      setRecentBooking(booking);
+      setQuantity(1);
+      toast.success(
+        `Booked ${booking.quantity} ${booking.quantity === 1 ? "ticket" : "tickets"}`,
+      );
+      void queryClient.invalidateQueries({ queryKey: ["event", eventId] });
+      void queryClient.invalidateQueries({ queryKey: ["events"] });
+      void queryClient.invalidateQueries({ queryKey: ["bookings"] });
+    },
+    onError: (error) => {
+      const message =
+        error instanceof ApiError
+          ? error.message
+          : "Could not complete your booking. Please try again.";
+      setBookingError(message);
+
+      if (error instanceof ApiError && error.status === 409) {
+        void queryClient.invalidateQueries({ queryKey: ["event", eventId] });
+        void queryClient.invalidateQueries({ queryKey: ["events"] });
+      }
+    },
   });
 
   if (query.isLoading) {
@@ -88,6 +151,31 @@ export function EventDetail() {
 
   const event = query.data;
   const soldOut = event.tickets_available <= 0;
+  const eventStartsAtMs = new Date(event.starts_at).getTime();
+  const hasStarted =
+    !Number.isNaN(eventStartsAtMs) && eventStartsAtMs <= Date.now();
+  const isBookable =
+    event.status === "published" && !soldOut && !hasStarted;
+  const unitPrice = Number(event.price);
+  const totalAmount = Number.isFinite(unitPrice)
+    ? formatPrice((unitPrice * quantity).toFixed(2))
+    : formatPrice(event.price);
+
+  function updateQuantity(next: number) {
+    setBookingError(null);
+    if (event.tickets_available <= 0) {
+      setQuantity(1);
+      return;
+    }
+    const clamped = Math.min(Math.max(1, next), event.tickets_available);
+    setQuantity(clamped);
+  }
+
+  function handleBookingSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!isBookable || bookMutation.isPending) return;
+    bookMutation.mutate(quantity);
+  }
 
   return (
     <div className="page-shell">
@@ -98,7 +186,7 @@ export function EventDetail() {
         </Link>
       </Button>
 
-      <div className="mt-6 grid gap-10 lg:grid-cols-[minmax(0,1fr)_300px] lg:gap-16">
+      <div className="mt-6 grid gap-10 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-16">
         <article>
           <div className="flex flex-wrap items-center gap-2">
             {event.category ? (
@@ -161,31 +249,155 @@ export function EventDetail() {
           </section>
         </article>
 
-        <aside className="lg:pt-24">
-          <div className="border-t pt-6 lg:border-t-0 lg:pt-0">
+        <aside className="lg:pt-20">
+          <div className="rounded-lg border p-6">
             <p className="text-xs text-muted-foreground">Availability</p>
-            <p className="mt-2 text-2xl font-semibold tracking-tight">
+            <p className="mt-1.5 text-2xl font-semibold tracking-tight">
               {formatAvailability(
                 event.tickets_available,
                 event.total_tickets,
               )}
             </p>
             <p className="mt-1 text-xs text-muted-foreground">
-              {event.tickets_available > 0
-                ? "Tickets are released when booking opens."
-                : "This event has no tickets remaining."}
+              {hasStarted
+                ? "This event has already started."
+                : soldOut
+                  ? "This event has no tickets remaining."
+                  : `${formatPrice(event.price)} per ticket`}
             </p>
 
-            <Separator className="my-6" />
+            <Separator className="my-5" />
 
-            <Button type="button" className="w-full" disabled>
-              {soldOut ? "Sold out" : "Book tickets"}
-            </Button>
-            <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
-              {soldOut
-                ? "Find another event in the catalogue."
-                : "Ticket booking for this event is not open yet."}
-            </p>
+            {recentBooking ? (
+              <Alert className="mb-5">
+                <CheckCircle2 className="h-4 w-4" />
+                <AlertTitle>Booking confirmed</AlertTitle>
+                <AlertDescription className="space-y-2">
+                  <p>
+                    Reserved {recentBooking.quantity}{" "}
+                    {recentBooking.quantity === 1 ? "ticket" : "tickets"} for{" "}
+                    {formatPrice(recentBooking.total_price)}.
+                  </p>
+                  <Link
+                    href="/bookings"
+                    className="inline-block text-xs font-medium text-foreground underline underline-offset-4"
+                  >
+                    View in My bookings
+                  </Link>
+                </AlertDescription>
+              </Alert>
+            ) : null}
+
+            {bookingError ? (
+              <Alert variant="destructive" className="mb-5">
+                <AlertCircle className="h-4 w-4" />
+                <AlertDescription>{bookingError}</AlertDescription>
+              </Alert>
+            ) : null}
+
+            {!isBookable ? (
+              <div className="space-y-3">
+                <Button type="button" className="w-full" disabled>
+                  {hasStarted
+                    ? "Event has started"
+                    : soldOut
+                      ? "Sold out"
+                      : "Unavailable"}
+                </Button>
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  {hasStarted
+                    ? "Booking closes once an event begins."
+                    : "Explore other upcoming events in the catalogue."}
+                </p>
+              </div>
+            ) : authStatus === "loading" ? (
+              <Skeleton className="h-10 w-full" />
+            ) : !user ? (
+              <div className="space-y-3">
+                <Button asChild className="w-full">
+                  <Link href="/login">Sign in to book tickets</Link>
+                </Button>
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  Sign in or{" "}
+                  <Link
+                    href="/register"
+                    className="underline underline-offset-4 hover:text-foreground"
+                  >
+                    create an account
+                  </Link>{" "}
+                  to reserve your seats.
+                </p>
+              </div>
+            ) : (
+              <form onSubmit={handleBookingSubmit} className="space-y-5">
+                <div className="space-y-2">
+                  <Label htmlFor="ticket-quantity">Tickets</Label>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="icon"
+                      onClick={() => updateQuantity(quantity - 1)}
+                      disabled={quantity <= 1 || bookMutation.isPending}
+                      aria-label="Decrease ticket quantity"
+                    >
+                      <Minus className="h-4 w-4" />
+                    </Button>
+                    <Input
+                      id="ticket-quantity"
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      max={event.tickets_available}
+                      value={quantity}
+                      disabled={bookMutation.isPending}
+                      onChange={(e) => {
+                        const parsed = Number.parseInt(e.target.value, 10);
+                        if (!Number.isNaN(parsed)) {
+                          updateQuantity(parsed);
+                        }
+                      }}
+                      className="text-center tabular-nums"
+                    />
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="icon"
+                      onClick={() => updateQuantity(quantity + 1)}
+                      disabled={
+                        quantity >= event.tickets_available ||
+                        bookMutation.isPending
+                      }
+                      aria-label="Increase ticket quantity"
+                    >
+                      <Plus className="h-4 w-4" />
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="flex items-baseline justify-between border-t pt-4">
+                  <span className="text-sm text-muted-foreground">Total</span>
+                  <span className="text-lg font-semibold tabular-nums">
+                    {totalAmount}
+                  </span>
+                </div>
+
+                <Button
+                  type="submit"
+                  className="w-full"
+                  disabled={bookMutation.isPending}
+                >
+                  {bookMutation.isPending ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Reserving…
+                    </>
+                  ) : (
+                    `Book ${quantity} ${quantity === 1 ? "ticket" : "tickets"}`
+                  )}
+                </Button>
+              </form>
+            )}
           </div>
         </aside>
       </div>
