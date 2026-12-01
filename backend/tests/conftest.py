@@ -4,7 +4,7 @@ from datetime import datetime
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -12,6 +12,7 @@ from app.core.config import settings
 from app.core.security import create_access_token, hash_password
 from app.db.session import get_db
 from app.main import app
+from app.models.booking import Booking
 from app.models.event import Event
 from app.models.user import User, UserRole
 
@@ -85,7 +86,10 @@ async def _create_test_user_record(
 
 
 async def _delete_user_and_owned_events(db: AsyncSession, user_id: object) -> None:
-    """Delete a test user's events first (FK is RESTRICT), then the user."""
+    """Delete bookings and owned events first (FKs are RESTRICT), then the user."""
+    await db.execute(delete(Booking).where(Booking.user_id == user_id))
+    owned_event_ids = select(Event.id).where(Event.organizer_id == user_id)
+    await db.execute(delete(Booking).where(Booking.event_id.in_(owned_event_ids)))
     await db.execute(delete(Event).where(Event.organizer_id == user_id))
     await db.execute(delete(User).where(User.id == user_id))
     await db.commit()
@@ -121,8 +125,7 @@ async def attendee_user(db_session: AsyncSession) -> AsyncGenerator[User, None]:
     try:
         yield user
     finally:
-        await db_session.execute(delete(User).where(User.id == user_id))
-        await db_session.commit()
+        await _delete_user_and_owned_events(db_session, user_id)
 
 
 @pytest.fixture
@@ -137,5 +140,4 @@ async def deactivated_user(db_session: AsyncSession) -> AsyncGenerator[User, Non
     try:
         yield user
     finally:
-        await db_session.execute(delete(User).where(User.id == user_id))
-        await db_session.commit()
+        await _delete_user_and_owned_events(db_session, user_id)
