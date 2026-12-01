@@ -102,10 +102,10 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Change current user password
-         * @description Changes password for the currently authenticated user after verifying the current password.
+         * Update current user profile or password
+         * @description Updates display name and/or changes password for the currently authenticated user.
          */
-        patch: operations["update_my_password_api_v1_users_me_patch"];
+        patch: operations["update_me_api_v1_users_me_patch"];
         trace?: never;
     };
     "/api/v1/admin/users": {
@@ -662,7 +662,7 @@ export interface components {
             email: string;
             /**
              * Password
-             * @description Plaintext password (8-128 characters)
+             * @description Plaintext password (10-128 characters with uppercase, lowercase, digit, and symbol)
              */
             password: string;
             /**
@@ -768,20 +768,25 @@ export interface components {
          */
         UserRole: "admin" | "organizer" | "attendee";
         /**
-         * UserUpdatePassword
-         * @description Schema for authenticated user password change.
+         * UserUpdateMe
+         * @description Schema for authenticated user profile and/or password update.
          */
-        UserUpdatePassword: {
+        UserUpdateMe: {
+            /**
+             * Full Name
+             * @description Updated display name
+             */
+            full_name?: string | null;
             /**
              * Old Password
-             * @description Current plaintext password
+             * @description Current plaintext password (required when changing password)
              */
-            old_password: string;
+            old_password?: string | null;
             /**
              * New Password
-             * @description New plaintext password (minimum 8 characters)
+             * @description New plaintext password (10-128 characters with uppercase, lowercase, digit, and symbol)
              */
-            new_password: string;
+            new_password?: string | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -955,7 +960,7 @@ export interface operations {
             };
         };
     };
-    update_my_password_api_v1_users_me_patch: {
+    update_me_api_v1_users_me_patch: {
         parameters: {
             query?: never;
             header?: never;
@@ -964,7 +969,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UserUpdatePassword"];
+                "application/json": components["schemas"]["UserUpdateMe"];
             };
         };
         responses: {
