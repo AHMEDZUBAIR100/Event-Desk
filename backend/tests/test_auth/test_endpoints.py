@@ -210,6 +210,11 @@ async def test_register_allows_soft_deleted_email_reuse(
             "password": "StrongPass123!",
             "full_name": "",
         },
+        {
+            "email": "whitespace-name@example.com",
+            "password": "StrongPass123!",
+            "full_name": "   ",
+        },
     ],
 )
 @pytest.mark.asyncio
@@ -217,6 +222,39 @@ async def test_register_validation(client: AsyncClient, payload: dict[str, str])
     """Invalid registration payloads fail Pydantic validation."""
     response = await client.post("/api/v1/auth/register", json=payload)
     assert response.status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("password", "expected_fragments"),
+    [
+        ("Aa1!short", ["at least 10 characters"]),
+        ("alllower123!", ["uppercase"]),
+        ("ALLUPPER123!", ["lowercase"]),
+        ("NoDigitsHere!", ["digit"]),
+        ("NoSymbols1234", ["symbol"]),
+        ("short", ["at least 10 characters", "uppercase", "digit", "symbol"]),
+        ("Aa1!" + ("a" * 125), ["at most 128 characters"]),
+    ],
+)
+@pytest.mark.asyncio
+async def test_register_weak_password_lists_missing_requirements(
+    client: AsyncClient,
+    password: str,
+    expected_fragments: list[str],
+) -> None:
+    """Weak registration passwords fail with 422 and list every missing requirement."""
+    response = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": _unique_email("weak_pass"),
+            "password": password,
+            "full_name": "Weak Password User",
+        },
+    )
+    assert response.status_code == 422
+    messages = " ".join(err["msg"].lower() for err in response.json()["detail"])
+    for fragment in expected_fragments:
+        assert fragment in messages
 
 
 @pytest.mark.asyncio
@@ -530,12 +568,14 @@ async def test_logout_with_expired_access_token_revokes_rotated_token(
         assert reuse.status_code == 401
 
     revoked_flags = (
-        await db_session.execute(
-            select(RefreshToken.revoked).where(
-                RefreshToken.user_id == user_id
+        (
+            await db_session.execute(
+                select(RefreshToken.revoked).where(RefreshToken.user_id == user_id)
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     assert revoked_flags
     assert all(revoked_flags)
 
