@@ -10,11 +10,42 @@ from app.core.security import hash_password, verify_password
 from app.db.filters import filter_active
 from app.models.audit import AuditLog
 from app.models.user import User
-from app.schemas.users import AdminUserUpdate, UserUpdatePassword
+from app.schemas.users import AdminUserUpdate, UserUpdateMe, UserUpdatePassword
 
 
 def get_current_user_profile(user: User) -> User:
     """Returns the authenticated user profile."""
+    return user
+
+
+async def update_current_user(
+    db: AsyncSession,
+    user: User,
+    payload: UserUpdateMe,
+) -> User:
+    """Updates the authenticated user's profile and/or password."""
+    if payload.old_password is not None and payload.new_password is not None:
+        if not verify_password(payload.old_password, user.hashed_password):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Current password is incorrect.",
+            )
+
+        if verify_password(payload.new_password, user.hashed_password):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="New password cannot be identical to current password.",
+            )
+
+        user.hashed_password = hash_password(payload.new_password)
+
+    if payload.full_name is not None:
+        user.full_name = payload.full_name
+
+    user.updated_at = datetime.now(UTC)
+
+    await db.commit()
+    await db.refresh(user)
     return user
 
 
@@ -24,24 +55,14 @@ async def change_password(
     payload: UserUpdatePassword,
 ) -> User:
     """Validates old password and updates user's password with a newly hashed value."""
-    if not verify_password(payload.old_password, user.hashed_password):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Current password is incorrect.",
-        )
-
-    if verify_password(payload.new_password, user.hashed_password):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="New password cannot be identical to current password.",
-        )
-
-    user.hashed_password = hash_password(payload.new_password)
-    user.updated_at = datetime.now(UTC)
-
-    await db.commit()
-    await db.refresh(user)
-    return user
+    return await update_current_user(
+        db=db,
+        user=user,
+        payload=UserUpdateMe(
+            old_password=payload.old_password,
+            new_password=payload.new_password,
+        ),
+    )
 
 
 async def admin_list_users(
