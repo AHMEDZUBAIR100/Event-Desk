@@ -7,9 +7,9 @@
 | **TASK-001** | Day 0: Repository skeleton, documentation & Docker Compose | Lead / Orchestrator | `DONE` | None |
 | **TASK-002** | Day 1: User & Auth schema with Alembic migration | Database Agent | `DONE` | TASK-001 |
 | **TASK-003** | Day 1: Auth endpoints (register, login, refresh, logout, me) | Backend Agent | `DONE` | TASK-002 |
-| **TASK-004** | Day 1: Frontend base scaffold & auth pages | Frontend Agent | `IN_REVIEW` | TASK-003 |
+| **TASK-004** | Day 1: Frontend base scaffold & auth pages | Frontend Agent | `DONE` | TASK-003 |
 | **TASK-005** | Day 2: Events schema & endpoints (CRUD, listing, filter) | Database + Backend | `DONE` | TASK-003 |
-| **TASK-006** | Day 2: Frontend event catalogue & detail view | Frontend Agent | `IN_REVIEW` | TASK-005 |
+| **TASK-006** | Day 2: Frontend event catalogue & detail view | Frontend Agent | `DONE` | TASK-005 |
 | **TASK-007** | Day 3: Booking & Cancellation service with row locking | Backend + Database | `TODO` | TASK-005 |
 | **TASK-008** | Day 3: Concurrency proof test (50 concurrent requests) | Backend Agent | `TODO` | TASK-007 |
 | **TASK-009** | Day 4: Reviews, WebSockets & Celery background tasks | Backend + Frontend | `TODO` | TASK-007 |
@@ -37,4 +37,14 @@
 - Logout failure handling (manual check with backend stopped after login): `POST /api/auth/logout` returned **503** with `{"detail":"Logout could not be completed. Please try again."}`, emitted **no clearing `Set-Cookie`**, and the refresh token remained usable (`200`) once the backend restarted. Retrying the backend logout then returned `204`.
 - Access tokens are memory-only in the browser; refresh tokens are server-side HttpOnly cookies.
 - Error alert tokens are monochrome (`--destructive` follows foreground/background in both themes); error states no longer introduce red.
+
+## Day 0–2 Closeout Verification (2026-12-01)
+
+- Docker Compose: `docker compose ps` → `eventdesk-postgres`, `eventdesk-redis`, `eventdesk-mailpit` healthy; `eventdesk-pgadmin` up.
+- Backend lint/format/migrations: `cd backend && .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/alembic current` → **passed** (`62 files already formatted`, head `3b5621043735`).
+- Backend tests: `cd backend && .venv/bin/python -m pytest -q` → **137 passed** (includes Day 1 password complexity rules listing missing requirements and Day 2 `PATCH /users/me` profile + password updates).
+- Frontend API types: regenerated `frontend/types/api.ts` via `openapi-typescript` from FastAPI's OpenAPI schema.
+- Frontend checks: `cd frontend && npm run lint && npm run typecheck && npm run build` → **passed**.
+- Protected routes in `frontend/middleware.ts` cover `/bookings`, `/notifications`, `/dashboard`, and `/admin`.
+- Ready to begin **Day 3 (`TASK-007` & `TASK-008`)**.
 
