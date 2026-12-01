@@ -166,11 +166,84 @@ async def test_patch_users_me_password_too_short(
     client: AsyncClient,
     attendee_user: User,
 ) -> None:
-    """Verifies that passwords shorter than 8 characters fail validation with 422."""
+    """Verifies that weak/short passwords fail validation with 422 and list missing rules."""
     payload = {
         "old_password": attendee_user.raw_password,  # type: ignore[attr-defined]
         "new_password": "short",
     }
+    response = await client.patch(
+        "/api/v1/users/me",
+        headers=attendee_user.headers,  # type: ignore[attr-defined]
+        json=payload,
+    )
+    assert response.status_code == 422
+    messages = " ".join(err["msg"].lower() for err in response.json()["detail"])
+    for fragment in ("at least 10 characters", "uppercase", "digit", "symbol"):
+        assert fragment in messages
+
+
+@pytest.mark.asyncio
+async def test_patch_users_me_update_full_name_success(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    attendee_user: User,
+) -> None:
+    """Verifies an authenticated user can update their display name via PATCH /users/me."""
+    response = await client.patch(
+        "/api/v1/users/me",
+        headers=attendee_user.headers,  # type: ignore[attr-defined]
+        json={"full_name": "  Updated Display Name  "},
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["full_name"] == "Updated Display Name"
+
+    await db_session.refresh(attendee_user)
+    assert attendee_user.full_name == "Updated Display Name"
+
+
+@pytest.mark.asyncio
+async def test_patch_users_me_update_profile_and_password_together(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    attendee_user: User,
+) -> None:
+    """Verifies updating full_name and password in a single PATCH /users/me call."""
+    new_password = "CombinedUpdatePass123!"
+    response = await client.patch(
+        "/api/v1/users/me",
+        headers=attendee_user.headers,  # type: ignore[attr-defined]
+        json={
+            "full_name": "Combined Profile Name",
+            "old_password": attendee_user.raw_password,  # type: ignore[attr-defined]
+            "new_password": new_password,
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["full_name"] == "Combined Profile Name"
+
+    await db_session.refresh(attendee_user)
+    assert attendee_user.full_name == "Combined Profile Name"
+    assert verify_password(new_password, attendee_user.hashed_password)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        {"full_name": "   "},
+        {"old_password": "TestPassword123!"},
+        {"new_password": "ValidNewPassword123!"},
+        {"old_password": "TestPassword123!", "new_password": "NoSymbols1234"},
+    ],
+)
+@pytest.mark.asyncio
+async def test_patch_users_me_invalid_payloads_rejected(
+    client: AsyncClient,
+    attendee_user: User,
+    payload: dict[str, str],
+) -> None:
+    """Rejects empty updates, blank full_name, partial password pairs, and weak new passwords."""
     response = await client.patch(
         "/api/v1/users/me",
         headers=attendee_user.headers,  # type: ignore[attr-defined]
