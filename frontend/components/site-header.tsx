@@ -87,6 +87,16 @@ function UserMenu() {
         <DropdownMenuItem asChild>
           <Link href="/notifications">Notifications</Link>
         </DropdownMenuItem>
+        {user.role === "organizer" || user.role === "admin" ? (
+          <DropdownMenuItem asChild>
+            <Link href="/dashboard">Dashboard</Link>
+          </DropdownMenuItem>
+        ) : null}
+        {user.role === "admin" ? (
+          <DropdownMenuItem asChild>
+            <Link href="/admin">Admin</Link>
+          </DropdownMenuItem>
+        ) : null}
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => void logout()}>
           Sign out
@@ -123,33 +133,103 @@ function AuthActions({ onNavigate }: { onNavigate?: () => void }) {
   );
 }
 
+function MobileAuthFooter({ onClose }: { onClose: () => void }) {
+  const { user, status, logout } = useAuth();
+
+  if (status === "loading") {
+    return <div className="h-12 w-full animate-pulse rounded-md bg-muted" />;
+  }
+
+  if (user) {
+    return (
+      <div className="space-y-4">
+        <div className="flex items-center gap-3">
+          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-border text-xs font-medium">
+            {getInitials(user.full_name)}
+          </span>
+          <div className="min-w-0">
+            <p className="truncate text-sm font-medium">{user.full_name}</p>
+            <p className="truncate text-xs text-muted-foreground">
+              {user.email}
+            </p>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
+              {formatRole(user.role)}
+            </p>
+          </div>
+        </div>
+        <Button
+          type="button"
+          variant="secondary"
+          className="w-full"
+          onClick={() => {
+            onClose();
+            void logout();
+          }}
+        >
+          Sign out
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      <Button variant="secondary" className="w-full" asChild>
+        <Link href="/login" onClick={onClose}>
+          Sign in
+        </Link>
+      </Button>
+      <Button className="w-full" asChild>
+        <Link href="/register" onClick={onClose}>
+          Create account
+        </Link>
+      </Button>
+    </div>
+  );
+}
+
 export function SiteHeader() {
   const pathname = usePathname();
   const { user } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const navItems = user
-    ? [...publicNavigation, ...authedNavigation]
-    : publicNavigation;
+  const navItems = (() => {
+    if (!user) return publicNavigation;
+    const items = [...publicNavigation, ...authedNavigation];
+    if (user.role === "organizer" || user.role === "admin") {
+      items.push({ href: "/dashboard", label: "Dashboard" });
+    }
+    if (user.role === "admin") {
+      items.push({ href: "/admin", label: "Admin" });
+    }
+    return items;
+  })();
 
   return (
     <header className="border-b">
       <div className="container flex h-16 max-w-[1120px] items-center justify-between gap-4">
         <div className="flex items-center gap-8">
           <Brand />
-          <nav className="hidden items-center gap-6 md:flex">
-            {navItems.map((item) => (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={cn(
-                  "text-sm text-muted-foreground transition-colors hover:text-foreground",
-                  pathname.startsWith(item.href) && "text-foreground",
-                )}
-              >
-                {item.label}
-              </Link>
-            ))}
+          <nav
+            className="hidden items-center gap-6 md:flex"
+            aria-label="Main navigation"
+          >
+            {navItems.map((item) => {
+              const isCurrent = pathname.startsWith(item.href);
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  aria-current={isCurrent ? "page" : undefined}
+                  className={cn(
+                    "text-sm text-muted-foreground transition-colors hover:text-foreground",
+                    isCurrent && "font-medium text-foreground",
+                  )}
+                >
+                  {item.label}
+                </Link>
+              );
+            })}
           </nav>
         </div>
 
@@ -177,20 +257,30 @@ export function SiteHeader() {
                   <Brand onClick={() => setMobileOpen(false)} />
                 </SheetTitle>
               </SheetHeader>
-              <nav className="mt-8 flex flex-col gap-1">
-                {navItems.map((item) => (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    onClick={() => setMobileOpen(false)}
-                    className="rounded-md px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                  >
-                    {item.label}
-                  </Link>
-                ))}
+              <nav
+                className="mt-8 flex flex-col gap-1"
+                aria-label="Mobile navigation"
+              >
+                {navItems.map((item) => {
+                  const isCurrent = pathname.startsWith(item.href);
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      onClick={() => setMobileOpen(false)}
+                      aria-current={isCurrent ? "page" : undefined}
+                      className={cn(
+                        "rounded-md px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
+                        isCurrent && "bg-muted font-medium text-foreground",
+                      )}
+                    >
+                      {item.label}
+                    </Link>
+                  );
+                })}
               </nav>
               <div className="mt-8 border-t pt-6">
-                <AuthActions onNavigate={() => setMobileOpen(false)} />
+                <MobileAuthFooter onClose={() => setMobileOpen(false)} />
               </div>
             </SheetContent>
           </Sheet>
