@@ -5,6 +5,9 @@ from app.schemas.bookings import (
     BookingEventSummary,
     BookingListResponse,
     BookingRead,
+    BookingUserSummary,
+    EventBookingListResponse,
+    EventBookingRead,
 )
 
 __all__ = [
@@ -12,4 +15,7 @@ __all__ = [
     "BookingEventSummary",
     "BookingListResponse",
     "BookingRead",
+    "BookingUserSummary",
+    "EventBookingListResponse",
+    "EventBookingRead",
 ]
