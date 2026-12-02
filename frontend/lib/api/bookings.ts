@@ -4,6 +4,7 @@ import type {
   BookingListResponse,
   BookingRead,
   BookingsQuery,
+  EventBookingListResponse,
 } from "@/lib/api/types";
 
 function toBookingSearchParams(query: BookingsQuery): string {
@@ -43,4 +44,13 @@ export function cancelBooking(bookingId: string): Promise<BookingRead> {
   return apiFetch<BookingRead>(`/bookings/${bookingId}`, {
     method: "DELETE",
   });
+}
+
+export function getEventBookings(
+  eventId: string,
+  query: BookingsQuery = {},
+): Promise<EventBookingListResponse> {
+  return apiFetch<EventBookingListResponse>(
+    `/events/${eventId}/bookings${toBookingSearchParams(query)}`,
+  );
 }
