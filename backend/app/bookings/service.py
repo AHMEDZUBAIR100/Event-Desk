@@ -192,6 +192,7 @@ async def create_booking(
         user_id=current_user.id,
         event_id=event_id,
         quantity=payload.quantity,
+        event_title=loaded.event.title,
     )
     await _dispatch_post_commit(
         hooks.on_event_availability_changed,
