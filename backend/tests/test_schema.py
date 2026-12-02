@@ -254,6 +254,40 @@ async def test_review_rating_out_of_range_fails(db_session: AsyncSession) -> Non
         with pytest.raises(IntegrityError):
             await db_session.flush()
 
+    # Valid top-level review
+    top_review = Review(
+        user_id=reviewer.id,
+        event_id=event.id,
+        rating=5,
+        comment="Great event!",
+    )
+    db_session.add(top_review)
+    await db_session.flush()
+
+    # Reply with rating=None succeeds
+    reply_ok = Review(
+        user_id=organizer.id,
+        event_id=event.id,
+        parent_id=top_review.id,
+        rating=None,
+        comment="Thank you for attending!",
+    )
+    db_session.add(reply_ok)
+    await db_session.flush()
+
+    # Reply with non-null rating violates ck_reviews_rating_range
+    async with db_session.begin_nested():
+        reply_with_rating = Review(
+            user_id=organizer.id,
+            event_id=event.id,
+            parent_id=top_review.id,
+            rating=3,
+            comment="Reply should not have a rating",
+        )
+        db_session.add(reply_with_rating)
+        with pytest.raises(IntegrityError):
+            await db_session.flush()
+
 
 @pytest.mark.asyncio
 async def test_category_and_event_relation(db_session: AsyncSession) -> None:
