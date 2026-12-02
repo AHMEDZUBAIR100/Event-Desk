@@ -382,12 +382,46 @@ Query parameters:
 | `PATCH` | `/notifications/read-all` | Authenticated | Mark all unread notifications for the current user as read; returns `{"updated_count": <int>}`. |
 | `PATCH` | `/notifications/{id}/read` | Owner | Mark a single notification as read (`403` for other users, `404` if missing). |
 | `PATCH` | `/notifications/{id}/unread` | Owner | Mark a single notification as unread (`403` for other users, `404` if missing). |
-| `WS` | `/ws/events/{id}` | None / Token | WebSocket channel for real-time ticket availability count (upcoming Day 4). |
-| `WS` | `/ws/notifications` | Authenticated | Real-time user alert channel (upcoming Day 4). |
+| `WS` | `/ws/events/{id}` | None | Broadcasts `{"type": "tickets_available", "event_id": "<uuid>", "tickets_available": <int>}` via Redis pub/sub whenever a booking, booking cancellation, or event capacity change commits. Rejects missing/deleted events with `1008`. |
+| `WS` | `/ws/notifications?token=<jwt>` | Authenticated (Query JWT) | Validates active non-deleted user from `?token=<access_token>` (rejects with `1008` otherwise) and streams live `NotificationRead` JSON payloads via Redis pub/sub (`eventdesk:notifications:{user_id}`). |
 
 ---
 
-## 7. Standard Error Format
+## 7. Admin Audit Logs (`/api/v1/audit-logs`)
+
+| Method | Endpoint | Auth Required | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/audit-logs` | Admin | Paginated audit trail (`page`, `size`) ordered newest-first (`created_at DESC, id DESC`), with optional filters `actor_id`, `action` (case-insensitive), `entity_type` (case-insensitive), `date_from`, and `date_to` (`date_from > date_to` → `422`). |
+
+Response `200` (`AuditLogListResponse`):
+```json
+{
+  "items": [
+    {
+      "id": "uuid",
+      "actor_id": "uuid | null",
+      "actor": {
+        "id": "uuid",
+        "email": "admin@example.com",
+        "full_name": "Admin User",
+        "role": "admin"
+      },
+      "action": "BOOKING_CREATE",
+      "entity_type": "Booking",
+      "entity_id": "uuid",
+      "metadata": { "event_id": "uuid", "quantity": 2 },
+      "created_at": "2026-12-02T12:00:00Z"
+    }
+  ],
+  "total": 1,
+  "page": 1,
+  "size": 20
+}
+```
+
+---
+
+## 8. Standard Error Format
 
 Target envelope:
 ```json
