@@ -15,6 +15,16 @@ export type AuthSession = {
 export type EventRead = components["schemas"]["EventRead"];
 export type EventDetailRead = components["schemas"]["EventDetailRead"];
 export type EventListResponse = components["schemas"]["EventListResponse"];
+export type EventCreate = components["schemas"]["EventCreate"];
+export type EventUpdate = components["schemas"]["EventUpdate"];
+export type EventStatus = components["schemas"]["EventStatus"];
+export type OrganizerEventRead = components["schemas"]["OrganizerEventRead"];
+export type OrganizerEventListResponse =
+  components["schemas"]["OrganizerEventListResponse"];
+export type EventSalesStat = components["schemas"]["EventSalesStat"];
+export type DailySalesPoint = components["schemas"]["DailySalesPoint"];
+export type DashboardStatsResponse =
+  components["schemas"]["DashboardStatsResponse"];
 export type EventSortField = components["schemas"]["EventSortField"];
 export type SortOrder = components["schemas"]["SortOrder"];
 export type CategoryRead = components["schemas"]["CategoryRead"];
@@ -25,6 +35,12 @@ export type BookingRead = components["schemas"]["BookingRead"];
 export type BookingListResponse = components["schemas"]["BookingListResponse"];
 export type BookingStatus = components["schemas"]["BookingStatus"];
 export type BookingEventSummary = components["schemas"]["BookingEventSummary"];
+export type BookingUserSummary = components["schemas"]["BookingUserSummary"];
+export type EventBookingRead = components["schemas"]["EventBookingRead"];
+export type EventBookingListResponse =
+  components["schemas"]["EventBookingListResponse"];
+
+export type AdminUserUpdate = components["schemas"]["AdminUserUpdate"];
 
 export type ReviewAuthorRef = components["schemas"]["ReviewAuthorRef"];
 export type ReviewCreate = components["schemas"]["ReviewCreate"];
@@ -76,4 +92,27 @@ export type NotificationsQuery = {
 export type ReviewsQuery = {
   page?: number;
   size?: number;
+};
+
+export type ManagedEventsQuery = {
+  page?: number;
+  size?: number;
+  status?: EventStatus;
+  search?: string;
+};
+
+export type AdminUsersQuery = {
+  include_deleted?: boolean;
+  limit?: number;
+  offset?: number;
+};
+
+export type AuditLogsQuery = {
+  page?: number;
+  size?: number;
+  actor_id?: string;
+  action?: string;
+  entity_type?: string;
+  date_from?: string;
+  date_to?: string;
 };
