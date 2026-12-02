@@ -101,6 +101,8 @@ Request:
 | Method | Endpoint | Auth Required | Description |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/events` | None | Public catalogue of published, non-deleted events with filters, sorting, and pagination. |
+| `GET` | `/events/mine` | Organizer / Admin | Paginated list of managed events (all statuses, excluding soft-deleted) with `tickets_sold`, `revenue`, and `bookings_count`. Organizers see only their own events; admins see all. |
+| `GET` | `/events/stats` | Organizer / Admin | Aggregated ticket sales, revenue, `revenue_by_event`, and `sales_over_time` analytics scoped to the organizer (or platform-wide for admins). |
 | `GET` | `/events/{id}` | None | Get a published, non-deleted event with category, tags, organizer summary, and live availability. |
 | `POST` | `/events` | Organizer / Admin | Create an event. `tickets_available` is initialized to `total_tickets`. |
 | `PATCH` | `/events/{id}` | Organizer (Owner) / Admin | Partial update and status transitions. Organizers may only modify their own events. |
@@ -260,6 +262,7 @@ Invalid transitions return `409`. A PATCH containing only the event's current st
 | Method | Endpoint | Auth Required | Description |
 | :--- | :--- | :--- | :--- |
 | `POST` | `/events/{id}/bookings` | Authenticated | Book tickets (`quantity >= 1`) inside a row-locked (`SELECT ... FOR UPDATE`) transaction. |
+| `GET` | `/events/{id}/bookings` | Organizer (Owner) / Admin | Paginated list of non-deleted bookings for a managed event with attendee summary (`id`, `full_name`, `email`) and optional `status` filter. |
 | `GET` | `/bookings/me` | Authenticated | Paginated list of the current user's non-deleted bookings with embedded event summary. |
 | `GET` | `/bookings/{id}` | Owner / Admin | View a single non-deleted booking with embedded event summary. |
 | `DELETE` | `/bookings/{id}` | Owner / Admin | Idempotently cancel a booking and release tickets back to the event pool in one transaction. |
