@@ -14,6 +14,7 @@ from app.db.session import get_db
 from app.main import app
 from app.models.booking import Booking
 from app.models.event import Event
+from app.models.review import Review
 from app.models.user import User, UserRole
 
 
@@ -86,9 +87,18 @@ async def _create_test_user_record(
 
 
 async def _delete_user_and_owned_events(db: AsyncSession, user_id: object) -> None:
-    """Delete bookings and owned events first (FKs are RESTRICT), then the user."""
-    await db.execute(delete(Booking).where(Booking.user_id == user_id))
+    """Delete bookings, reviews, and owned events first (FKs are RESTRICT), then the user."""
     owned_event_ids = select(Event.id).where(Event.organizer_id == user_id)
+    await db.execute(
+        delete(Review).where(
+            Review.parent_id.is_not(None),
+            (Review.user_id == user_id) | (Review.event_id.in_(owned_event_ids)),
+        )
+    )
+    await db.execute(
+        delete(Review).where((Review.user_id == user_id) | (Review.event_id.in_(owned_event_ids)))
+    )
+    await db.execute(delete(Booking).where(Booking.user_id == user_id))
     await db.execute(delete(Booking).where(Booking.event_id.in_(owned_event_ids)))
     await db.execute(delete(Event).where(Event.organizer_id == user_id))
     await db.execute(delete(User).where(User.id == user_id))
