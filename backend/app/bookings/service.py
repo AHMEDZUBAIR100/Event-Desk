@@ -237,6 +237,56 @@ async def list_my_bookings(
     return items, total
 
 
+async def list_event_bookings(
+    db: AsyncSession,
+    *,
+    event_id: uuid.UUID,
+    current_user: User,
+    page: int = 1,
+    size: int = 20,
+    booking_status: BookingStatus | None = None,
+) -> tuple[list[Booking], int]:
+    """Return paginated bookings for an event (event organizer or admin only)."""
+    event = (
+        await db.execute(
+            select(Event).where(
+                Event.id == event_id,
+                Event.deleted_at.is_(None),
+            )
+        )
+    ).scalar_one_or_none()
+    if event is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Event with id '{event_id}' was not found.",
+        )
+
+    ownership_check(event.organizer_id, current_user, allow_admin=True)
+
+    conditions: list[Any] = [
+        Booking.event_id == event_id,
+        Booking.deleted_at.is_(None),
+    ]
+    if booking_status is not None:
+        conditions.append(Booking.status == booking_status)
+
+    total = int((await db.execute(select(func.count(Booking.id)).where(*conditions))).scalar_one())
+    if total == 0:
+        return [], 0
+
+    offset = (page - 1) * size
+    stmt = (
+        select(Booking)
+        .where(*conditions)
+        .options(selectinload(Booking.user))
+        .order_by(Booking.created_at.desc(), Booking.id.desc())
+        .limit(size)
+        .offset(offset)
+    )
+    items = list((await db.execute(stmt)).scalars().all())
+    return items, total
+
+
 async def get_booking(
     db: AsyncSession,
     *,
