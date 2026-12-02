@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     REDIS_PORT: int = 6379
     CELERY_BROKER_URL: str = "redis://localhost:6379/0"
     CELERY_RESULT_BACKEND: str = "redis://localhost:6379/1"
+    CELERY_TASK_ALWAYS_EAGER: bool = False
+    CELERY_TASK_EAGER_PROPAGATES: bool = False
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -52,6 +54,7 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
     # Email / Mailpit
+    SMTP_ENABLED: bool = True
     SMTP_HOST: str = "localhost"
     SMTP_PORT: int = 1025
     SMTP_USER: str = ""
