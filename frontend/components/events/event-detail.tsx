@@ -38,7 +38,7 @@ import {
 import { getWebSocketBaseUrl, useWebSocket } from "@/lib/hooks/use-websocket";
 import { cn } from "@/lib/utils";
 
-function DetailSkeleton() {
+export function EventDetailSkeleton() {
   return (
     <div className="page-shell">
       <Skeleton className="h-4 w-24" />
@@ -168,7 +168,7 @@ export function EventDetail() {
   });
 
   if (query.isLoading) {
-    return <DetailSkeleton />;
+    return <EventDetailSkeleton />;
   }
 
   if (query.isError || !query.data) {
@@ -251,7 +251,7 @@ export function EventDetail() {
             ))}
           </div>
 
-          <h1 className="mt-4 text-[2rem] font-semibold leading-tight tracking-tight">
+          <h1 className="mt-4 text-page-title tracking-tight">
             {event.title}
           </h1>
           <p className="mt-2 text-sm text-muted-foreground">
@@ -300,7 +300,7 @@ export function EventDetail() {
           <EventReviews eventId={event.id} organizerId={event.organizer_id} />
         </article>
 
-        <aside className="lg:pt-20">
+        <aside className="lg:sticky lg:top-8 lg:self-start">
           <div className="rounded-lg border p-6">
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs text-muted-foreground">Availability</p>
@@ -358,7 +358,7 @@ export function EventDetail() {
             ) : null}
 
             {bookingError ? (
-              <Alert variant="destructive" className="mb-5">
+              <Alert id="booking-error" variant="destructive" className="mb-5">
                 <AlertCircle className="h-4 w-4" />
                 <AlertDescription>{bookingError}</AlertDescription>
               </Alert>
@@ -419,6 +419,8 @@ export function EventDetail() {
                       min={1}
                       max={event.tickets_available}
                       value={quantity}
+                      aria-invalid={Boolean(bookingError)}
+                      aria-describedby={bookingError ? "booking-error" : undefined}
                       disabled={bookMutation.isPending}
                       onChange={(e) => {
                         const parsed = Number.parseInt(e.target.value, 10);
