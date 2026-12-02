@@ -11,6 +11,7 @@ from app.models.booking import Booking, BookingStatus
 from app.models.notification import NotificationType
 from app.models.user import User
 from app.notifications import service as notification_service
+from app.realtime.pubsub import publish_user_notification_sync
 from app.tasks.celery_app import celery_app
 from app.tasks.utils import async_task_session, run_async
 
@@ -46,7 +47,7 @@ async def _create_notification_for_active_user(
     title: str,
     body: str,
     data: dict[str, Any],
-) -> tuple[str, str] | None:
+) -> tuple[dict[str, Any], str] | None:
     """Create the notification row if the target user is active and non-deleted."""
     async with async_task_session() as db:
         user = (
@@ -70,7 +71,17 @@ async def _create_notification_for_active_user(
             data=data,
             commit=True,
         )
-        return str(notification.id), user.email
+        payload: dict[str, Any] = {
+            "id": str(notification.id),
+            "user_id": str(notification.user_id),
+            "type": notification.type.value,
+            "title": notification.title,
+            "body": notification.body,
+            "is_read": notification.is_read,
+            "data": notification.data,
+            "created_at": notification.created_at.isoformat(),
+        }
+        return payload, user.email
 
 
 async def _find_active_booked_user_ids(event_id: uuid.UUID) -> list[str]:
@@ -115,9 +126,13 @@ def deliver_notification_task(
     if result is None:
         return None
 
-    notification_id, recipient_email = result
+    notification_payload, recipient_email = result
+    publish_user_notification_sync(
+        user_id=uuid.UUID(user_id),
+        payload=notification_payload,
+    )
     send_email_notification(to_email=recipient_email, subject=title, body=body)
-    return notification_id
+    return str(notification_payload["id"])
 
 
 @celery_app.task(bind=True, name="app.tasks.notifications.notify_event_cancelled")
