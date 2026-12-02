@@ -15,6 +15,8 @@ from app.bookings.router import router as bookings_router
 from app.core.config import settings
 from app.db.session import engine, get_db
 from app.events.router import router as events_router
+from app.notifications.router import router as notifications_router
+from app.reviews.router import router as reviews_router
 from app.schemas.health import HealthResponse, ReadinessResponse
 from app.users.router import router as users_router
 
@@ -52,6 +54,8 @@ app.include_router(auth_router, prefix=settings.API_V1_STR)
 app.include_router(users_router, prefix=settings.API_V1_STR)
 app.include_router(events_router, prefix=settings.API_V1_STR)
 app.include_router(bookings_router, prefix=settings.API_V1_STR)
+app.include_router(reviews_router, prefix=settings.API_V1_STR)
+app.include_router(notifications_router, prefix=settings.API_V1_STR)
 
 
 @app.get(
