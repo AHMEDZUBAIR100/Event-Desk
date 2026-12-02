@@ -176,6 +176,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/events/mine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List managed events with sales numbers (organizer / admin)
+         * @description Return events managed by the organizer (or all events for admins) with sales totals.
+         */
+        get: operations["list_managed_events_api_v1_events_mine_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/events/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get event sales & revenue analytics (organizer / admin)
+         * @description Return aggregated ticket sales, revenue, popular events, and daily sales.
+         */
+        get: operations["get_dashboard_stats_api_v1_events_stats_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/events/{event_id}": {
         parameters: {
             query?: never;
@@ -259,7 +299,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List bookings for a managed event (organizer / admin)
+         * @description Return paginated bookings for an event (event organizer or admin only).
+         */
+        get: operations["list_event_bookings_api_v1_events__event_id__bookings_get"];
         put?: never;
         /**
          * Book tickets for an event
@@ -740,6 +784,21 @@ export interface components {
          */
         BookingStatus: "pending" | "confirmed" | "cancelled";
         /**
+         * BookingUserSummary
+         * @description Compact attendee representation embedded in organizer event-booking lists.
+         */
+        BookingUserSummary: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Full Name */
+            full_name: string;
+            /** Email */
+            email: string;
+        };
+        /**
          * CategoryCreate
          * @description Payload for creating a category.
          */
@@ -792,6 +851,91 @@ export interface components {
             name: string;
             /** Slug */
             slug: string;
+        };
+        /**
+         * DailySalesPoint
+         * @description Daily confirmed ticket sales and revenue data point.
+         */
+        DailySalesPoint: {
+            /** Date */
+            date: string;
+            /** Tickets Sold */
+            tickets_sold: number;
+            /** Revenue */
+            revenue: string;
+            /** Bookings Count */
+            bookings_count: number;
+        };
+        /**
+         * DashboardStatsResponse
+         * @description Aggregated sales and popularity metrics for organizer or platform-wide admin dashboard.
+         */
+        DashboardStatsResponse: {
+            /** Total Events */
+            total_events: number;
+            /** Published Events */
+            published_events: number;
+            /** Total Tickets Sold */
+            total_tickets_sold: number;
+            /** Total Revenue */
+            total_revenue: string;
+            /** Total Bookings */
+            total_bookings: number;
+            /** Revenue By Event */
+            revenue_by_event: components["schemas"]["EventSalesStat"][];
+            /** Sales Over Time */
+            sales_over_time: components["schemas"]["DailySalesPoint"][];
+        };
+        /**
+         * EventBookingListResponse
+         * @description Paginated list of bookings for a specific managed event.
+         */
+        EventBookingListResponse: {
+            /** Items */
+            items: components["schemas"]["EventBookingRead"][];
+            /** Total */
+            total: number;
+            /** Page */
+            page: number;
+            /** Size */
+            size: number;
+        };
+        /**
+         * EventBookingRead
+         * @description Booking record with attendee details for organizer/admin event management.
+         */
+        EventBookingRead: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+            /**
+             * Event Id
+             * Format: uuid
+             */
+            event_id: string;
+            /** Quantity */
+            quantity: number;
+            /** Total Price */
+            total_price: string;
+            status: components["schemas"]["BookingStatus"];
+            user: components["schemas"]["BookingUserSummary"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /**
          * EventCreate
@@ -933,6 +1077,30 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /**
+         * EventSalesStat
+         * @description Per-event sales breakdown for dashboard charts.
+         */
+        EventSalesStat: {
+            /**
+             * Event Id
+             * Format: uuid
+             */
+            event_id: string;
+            /** Title */
+            title: string;
+            status: components["schemas"]["EventStatus"];
+            /** Tickets Sold */
+            tickets_sold: number;
+            /** Total Tickets */
+            total_tickets: number;
+            /** Tickets Available */
+            tickets_available: number;
+            /** Revenue */
+            revenue: string;
+            /** Bookings Count */
+            bookings_count: number;
         };
         /**
          * EventSortField
@@ -1080,6 +1248,85 @@ export interface components {
          * @enum {string}
          */
         NotificationType: "booking_confirmed" | "booking_confirmation" | "booking_cancellation" | "event_cancelled" | "event_reminder" | "event_update" | "new_review" | "mention" | "system";
+        /**
+         * OrganizerEventListResponse
+         * @description Paginated list of managed events with sales aggregates.
+         */
+        OrganizerEventListResponse: {
+            /** Items */
+            items: components["schemas"]["OrganizerEventRead"][];
+            /** Total */
+            total: number;
+            /** Page */
+            page: number;
+            /** Size */
+            size: number;
+        };
+        /**
+         * OrganizerEventRead
+         * @description Event representation enriched with confirmed sales metrics for organizer/admin views.
+         */
+        OrganizerEventRead: {
+            /** Title */
+            title: string;
+            /** Description */
+            description: string;
+            /** Venue */
+            venue: string;
+            /**
+             * Starts At
+             * Format: date-time
+             */
+            starts_at: string;
+            /** Price */
+            price: string;
+            /** Total Tickets */
+            total_tickets: number;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Organizer Id
+             * Format: uuid
+             */
+            organizer_id: string;
+            organizer: components["schemas"]["OrganizerRef"];
+            /** Category Id */
+            category_id?: string | null;
+            category?: components["schemas"]["CategoryRef"] | null;
+            /** Tickets Available */
+            tickets_available: number;
+            status: components["schemas"]["EventStatus"];
+            /** Tags */
+            tags?: components["schemas"]["TagRef"][];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /**
+             * Tickets Sold
+             * @default 0
+             */
+            tickets_sold: number;
+            /**
+             * Revenue
+             * @default 0.00
+             */
+            revenue: string;
+            /**
+             * Bookings Count
+             * @default 0
+             */
+            bookings_count: number;
+        };
         /**
          * OrganizerRef
          * @description Public organizer summary embedded in events.
@@ -1770,6 +2017,64 @@ export interface operations {
             };
         };
     };
+    list_managed_events_api_v1_events_mine_get: {
+        parameters: {
+            query?: {
+                /** @description Page number (1-based) */
+                page?: number;
+                /** @description Page size */
+                size?: number;
+                /** @description Optional status filter */
+                status?: components["schemas"]["EventStatus"] | null;
+                /** @description Case-insensitive title search */
+                search?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizerEventListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_dashboard_stats_api_v1_events_stats_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DashboardStatsResponse"];
+                };
+            };
+        };
+    };
     get_event_api_v1_events__event_id__get: {
         parameters: {
             query?: never;
@@ -1958,6 +2263,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TagRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_event_bookings_api_v1_events__event_id__bookings_get: {
+        parameters: {
+            query?: {
+                /** @description Page number (1-based) */
+                page?: number;
+                /** @description Page size */
+                size?: number;
+                /** @description Optional status filter */
+                status?: components["schemas"]["BookingStatus"] | null;
+            };
+            header?: never;
+            path: {
+                event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventBookingListResponse"];
                 };
             };
             /** @description Validation Error */
