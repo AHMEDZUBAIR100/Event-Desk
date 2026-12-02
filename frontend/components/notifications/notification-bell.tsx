@@ -17,6 +17,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ApiError } from "@/lib/api/client";
 import {
   getNotifications,
   getUnreadNotificationCount,
@@ -86,12 +87,26 @@ export function NotificationBell() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["notifications"] });
     },
+    onError: (error) => {
+      toast.error(
+        error instanceof ApiError
+          ? error.message
+          : "Could not mark notification as read.",
+      );
+    },
   });
 
   const markAllMutation = useMutation({
     mutationFn: markAllNotificationsRead,
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["notifications"] });
+    },
+    onError: (error) => {
+      toast.error(
+        error instanceof ApiError
+          ? error.message
+          : "Could not mark notifications as read.",
+      );
     },
   });
 
@@ -169,9 +184,19 @@ export function NotificationBell() {
             <Skeleton className="h-12 w-full" />
           </div>
         ) : recentQuery.isError ? (
-          <p className="px-3 py-6 text-center text-xs text-muted-foreground">
-            Could not load recent notifications.
-          </p>
+          <div className="flex flex-col items-center gap-2 px-3 py-5 text-center">
+            <p className="text-xs text-muted-foreground">
+              Could not load recent notifications.
+            </p>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => void recentQuery.refetch()}
+            >
+              Retry
+            </Button>
+          </div>
         ) : recentItems.length === 0 ? (
           <p className="px-3 py-6 text-center text-xs text-muted-foreground">
             You&apos;re all caught up.
