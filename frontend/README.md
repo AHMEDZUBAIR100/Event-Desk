@@ -17,8 +17,9 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:3000`. Next.js rewrites `/api/*` to the backend, so the
-browser stays on one origin during local development.
+Open `http://localhost:3000`. Next.js rewrites `/api/*` to the backend, so HTTP
+requests stay same-origin during local development. Direct WebSocket connections
+(`ws://localhost:8000` by default) can be configured with `NEXT_PUBLIC_WS_URL`.
 
 ## Scripts
 
@@ -35,16 +36,17 @@ browser stays on one origin during local development.
 requests `http://localhost:8000/api/v1/openapi.json`. Override the source with
 `OPENAPI_SCHEMA=/path/or/url`.
 
-## Current scope
+## Integrated features
 
-Implemented: design tokens, light/dark themes, responsive shell and mobile
-navigation, authentication pages, the public event catalogue with filters and
-pagination, and the event detail view.
+Implemented and wired to FastAPI + WebSockets:
 
-Not implemented yet: ticket booking, reviews, notifications, dashboards, and
-admin screens. Those depend on backend endpoints that are still on the build
-plan. The booking button on the event detail page is intentionally disabled
-rather than calling an undocumented endpoint.
+- Authentication via same-origin Next.js BFF routes (`/api/auth/*`)
+- Public event catalogue with search, category/tag/date/price filters, sorting, and pagination (`/events`)
+- Event detail view with live ticket availability over `/ws/events/{id}`, concurrency-safe booking flow, and attendee reviews + one-level replies (`/events/[id]`)
+- My Bookings page with status filters and booking cancellation (`/bookings`)
+- Real-time navbar Notification Bell (`/ws/notifications`) and Notifications page with type/unread filters (`/notifications`)
+- Organizer Dashboard with event create/edit/publish/cancel, per-event booking inspection, and Recharts sales analytics (`/dashboard`)
+- Admin area with user role/activation management, filterable audit logs, and platform analytics (`/admin`)
 
 ## Authentication flow
 
@@ -53,10 +55,10 @@ The browser never receives the refresh token. Same-origin server routes in
 
 | Route | Behaviour |
 | :--- | :--- |
-| `POST /api/auth/login` | Calls FastAPI login, sets the refresh token in an HttpOnly cookie, and returns only the access token and user profile. |
-| `POST /api/auth/refresh` | Reads the HttpOnly cookie, rotates the refresh token through FastAPI, updates the cookie, and returns a new access token. |
+| `POST /api/auth/login` | Calls FastAPI login, sets the refresh token and user role (`eventdesk_role`) in HttpOnly cookies, and returns only the access token and user profile. |
+| `POST /api/auth/refresh` | Reads the HttpOnly cookie, rotates the refresh token through FastAPI, refreshes both cookies, and returns a new access token. |
 | `POST /api/auth/session` | Restores a page reload by rotating the cookie and issuing a new access token. |
-| `POST /api/auth/logout` | Tries logout with the current access token. If it is expired/missing, it rotates the refresh token first and then revokes the rotated token with the fresh access token. The cookie is cleared only after a confirmed 204/2xx or an expected already-invalid 401. Unexpected backend/network failures return an error and preserve the session so logout can be retried. |
+| `POST /api/auth/logout` | Tries logout with the current access token. If it is expired/missing, it rotates the refresh token first and then revokes the rotated token with the fresh access token. Both cookies are cleared only after a confirmed 204/2xx or an expected already-invalid 401. Unexpected backend/network failures return an error and preserve the session so logout can be retried. |
 
 Security properties:
 
@@ -64,8 +66,7 @@ Security properties:
   production (and requires HTTPS there). Local development uses HTTP.
 - Access token: held in JavaScript memory only. It is not written to
   `localStorage`, `sessionStorage`, or a readable cookie.
-- Middleware gates `/bookings`, `/dashboard`, and `/admin` by the presence of the
-  HttpOnly refresh cookie; the API remains the actual authorization boundary.
+- Middleware gates `/bookings`, `/notifications`, `/dashboard` (organizer/admin), and `/admin` (admin only) using the HttpOnly `eventdesk_refresh` and `eventdesk_role` cookies, preserving the destination in `?next=...`; the API remains the actual authorization boundary.
 - Refresh-token rotation and revocation are enforced by the backend database.
 - A failed logout keeps the local user signed in and the HttpOnly cookie intact;
   the UI reports the error so the action can be retried. If rotation succeeded
