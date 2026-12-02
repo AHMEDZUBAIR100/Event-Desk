@@ -14,9 +14,10 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 
+import { EventReviews } from "@/components/events/event-reviews";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -27,13 +28,15 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { createBooking } from "@/lib/api/bookings";
 import { ApiError } from "@/lib/api/client";
 import { getEvent } from "@/lib/api/events";
-import type { BookingRead } from "@/lib/api/types";
+import type { BookingRead, EventDetailRead } from "@/lib/api/types";
 import { useAuth } from "@/lib/auth/auth-provider";
 import {
   formatAvailability,
   formatEventDate,
   formatPrice,
 } from "@/lib/format";
+import { getWebSocketBaseUrl, useWebSocket } from "@/lib/hooks/use-websocket";
+import { cn } from "@/lib/utils";
 
 function DetailSkeleton() {
   return (
@@ -70,12 +73,58 @@ export function EventDetail() {
   const [quantity, setQuantity] = useState(1);
   const [bookingError, setBookingError] = useState<string | null>(null);
   const [recentBooking, setRecentBooking] = useState<BookingRead | null>(null);
+  const [availabilityPulseKey, setAvailabilityPulseKey] = useState(0);
 
   const query = useQuery({
     queryKey: ["event", eventId],
     queryFn: () => getEvent(eventId),
     enabled: Boolean(eventId),
     retry: false,
+  });
+
+  const handleAvailabilityMessage = useCallback(
+    (payload: {
+      type?: string;
+      event_id?: string;
+      tickets_available?: number;
+    }) => {
+      if (
+        payload.type !== "tickets_available" ||
+        typeof payload.tickets_available !== "number"
+      ) {
+        return;
+      }
+      const nextAvailable = payload.tickets_available;
+      queryClient.setQueryData<EventDetailRead>(
+        ["event", eventId],
+        (current) => {
+          if (!current || current.tickets_available === nextAvailable) {
+            return current;
+          }
+          setAvailabilityPulseKey((key) => key + 1);
+          return {
+            ...current,
+            tickets_available: nextAvailable,
+          };
+        },
+      );
+      void queryClient.invalidateQueries({ queryKey: ["events"] });
+    },
+    [eventId, queryClient],
+  );
+
+  const wsUrl =
+    eventId && query.data
+      ? `${getWebSocketBaseUrl()}/ws/events/${eventId}`
+      : null;
+
+  const { status: wsStatus } = useWebSocket<{
+    type?: string;
+    event_id?: string;
+    tickets_available?: number;
+  }>(wsUrl, {
+    enabled: Boolean(wsUrl),
+    onMessage: handleAvailabilityMessage,
   });
 
   const availableTickets = query.data?.tickets_available ?? 0;
@@ -247,12 +296,32 @@ export function EventDetail() {
               {event.description}
             </p>
           </section>
+
+          <EventReviews eventId={event.id} organizerId={event.organizer_id} />
         </article>
 
         <aside className="lg:pt-20">
           <div className="rounded-lg border p-6">
-            <p className="text-xs text-muted-foreground">Availability</p>
-            <p className="mt-1.5 text-2xl font-semibold tracking-tight">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs text-muted-foreground">Availability</p>
+              {wsStatus === "open" ? (
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                  <span
+                    className="h-1.5 w-1.5 rounded-full bg-foreground"
+                    aria-hidden="true"
+                  />
+                  Live
+                </span>
+              ) : null}
+            </div>
+            <p
+              key={availabilityPulseKey}
+              aria-live="polite"
+              className={cn(
+                "mt-1.5 rounded-sm text-2xl font-semibold tracking-tight tabular-nums",
+                availabilityPulseKey > 0 && "ticket-count-flash",
+              )}
+            >
               {formatAvailability(
                 event.tickets_available,
                 event.total_tickets,
