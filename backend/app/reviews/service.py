@@ -262,7 +262,13 @@ async def create_review(
 
     # Top-level review path
     event = (
-        await db.execute(select(Event).where(Event.id == event_id, Event.deleted_at.is_(None)))
+        await db.execute(
+            select(Event).where(
+                Event.id == event_id,
+                Event.deleted_at.is_(None),
+                Event.status != EventStatus.DRAFT,
+            )
+        )
     ).scalar_one_or_none()
     if event is None:
         raise HTTPException(
@@ -454,7 +460,13 @@ async def update_review(
             detail="Replies cannot include a rating.",
         )
 
-    old_mentions = set(parse_mentions(review.comment))
+    old_mentions = parse_mentions(review.comment)
+    old_mentioned_users = await resolve_mentioned_users(
+        db,
+        old_mentions,
+        exclude_user_id=current_user.id,
+    )
+    old_mentioned_user_ids = {user.id for user in old_mentioned_users}
 
     if "rating" in changed_fields:
         review.rating = payload.rating
@@ -464,13 +476,14 @@ async def update_review(
     review.updated_at = datetime.now(UTC)
 
     new_mentions = parse_mentions(review.comment)
-    added_tokens = [token for token in new_mentions if token not in old_mentions]
-    newly_mentioned_users = await resolve_mentioned_users(
+    new_mentioned_users = await resolve_mentioned_users(
         db,
-        added_tokens,
+        new_mentions,
         exclude_user_id=current_user.id,
     )
-    newly_mentioned_user_ids = [user.id for user in newly_mentioned_users]
+    newly_mentioned_user_ids = [
+        user.id for user in new_mentioned_users if user.id not in old_mentioned_user_ids
+    ]
 
     _audit(
         db,
