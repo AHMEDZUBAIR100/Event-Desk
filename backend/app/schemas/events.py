@@ -186,3 +186,54 @@ class EventListResponse(BaseModel):
     total: int
     page: int
     size: int
+
+
+class OrganizerEventRead(EventRead):
+    """Event representation enriched with confirmed sales metrics for organizer/admin views."""
+
+    tickets_sold: int = 0
+    revenue: Decimal = Decimal("0.00")
+    bookings_count: int = 0
+
+
+class OrganizerEventListResponse(BaseModel):
+    """Paginated list of managed events with sales aggregates."""
+
+    items: list[OrganizerEventRead]
+    total: int
+    page: int
+    size: int
+
+
+class EventSalesStat(BaseModel):
+    """Per-event sales breakdown for dashboard charts."""
+
+    event_id: uuid.UUID
+    title: str
+    status: EventStatus
+    tickets_sold: int
+    total_tickets: int
+    tickets_available: int
+    revenue: Decimal
+    bookings_count: int
+
+
+class DailySalesPoint(BaseModel):
+    """Daily confirmed ticket sales and revenue data point."""
+
+    date: str
+    tickets_sold: int
+    revenue: Decimal
+    bookings_count: int
+
+
+class DashboardStatsResponse(BaseModel):
+    """Aggregated sales and popularity metrics for organizer or platform-wide admin dashboard."""
+
+    total_events: int
+    published_events: int
+    total_tickets_sold: int
+    total_revenue: Decimal
+    total_bookings: int
+    revenue_by_event: list[EventSalesStat]
+    sales_over_time: list[DailySalesPoint]
