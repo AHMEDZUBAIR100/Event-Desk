@@ -66,7 +66,7 @@ On Windows, use `.venv\Scripts\alembic.exe upgrade head` while inside `backend`.
 
 ## Run EventDesk
 
-Open two terminals in the project root.
+Open three terminals in the project root.
 
 **Terminal 1 — API:**
 
@@ -77,14 +77,23 @@ cd backend
 
 On Windows PowerShell, run `.venv\Scripts\uvicorn.exe app.main:app --reload --port 8000` from `backend`.
 
-**Terminal 2 — frontend:**
+**Terminal 2 — Celery worker (async notifications & emails):**
+
+```bash
+cd backend
+.venv/bin/celery -A app.tasks.celery_app worker --loglevel=info
+```
+
+On Windows PowerShell, run `.venv\Scripts\celery.exe -A app.tasks.celery_app worker --loglevel=info --pool=solo` from `backend`.
+
+**Terminal 3 — frontend:**
 
 ```bash
 cd frontend
 npm run dev
 ```
 
-Open <http://localhost:3000>. The public event catalogue is at <http://localhost:3000/events>, and the FastAPI docs are at <http://localhost:8000/docs>.
+Open <http://localhost:3000>. The public event catalogue is at <http://localhost:3000/events>, FastAPI docs are at <http://localhost:8000/docs>, and Mailpit is at <http://localhost:8025>.
 
 ## Optional checks
 
@@ -98,4 +107,7 @@ cd ../backend
 .venv/bin/python -m pytest -q
 ```
 
-The auth lifecycle verifier additionally requires the API, frontend, and local Postgres to be running. See `frontend/README.md` for `npm run verify:auth` details.
+With the API, Celery worker, and frontend running alongside Docker Compose Postgres/Redis:
+
+- `cd frontend && npm run verify:auth` — verifies the Next.js BFF authentication & cookie lifecycle.
+- `backend/.venv/bin/python scripts/verify_fullstack_e2e.py` — verifies full-stack SSR/middleware, BFF auth, API proxy, bookings, reviews, Celery + WebSocket live updates, organizer dashboard stats, and admin audit logs.
