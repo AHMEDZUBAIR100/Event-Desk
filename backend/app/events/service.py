@@ -468,12 +468,18 @@ async def update_event(
     await db.commit()
     loaded = await _load_event_with_relations(db, event.id, populate_existing=True)
 
-    # ADR 003: trigger cancellation notifications strictly after commit.
+    # ADR 003: trigger cancellation notifications & availability updates strictly after commit.
     if was_cancelled:
         await _dispatch_post_commit(
             hooks.on_event_cancelled,
             event_id=loaded.id,
             event_title=loaded.title,
+        )
+    if new_tickets_available is not None:
+        await _dispatch_post_commit(
+            hooks.on_event_availability_changed,
+            event_id=loaded.id,
+            tickets_available=loaded.tickets_available,
         )
 
     return loaded
