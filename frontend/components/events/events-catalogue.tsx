@@ -119,6 +119,12 @@ export function EventsCatalogue() {
           filters={filters}
           categories={categoriesQuery.data ?? []}
           tags={tagsQuery.data ?? []}
+          taxonomyLoading={categoriesQuery.isLoading || tagsQuery.isLoading}
+          taxonomyError={categoriesQuery.isError || tagsQuery.isError}
+          onRetryTaxonomy={() => {
+            if (categoriesQuery.isError) void categoriesQuery.refetch();
+            if (tagsQuery.isError) void tagsQuery.refetch();
+          }}
           onChange={updateFilters}
           onReset={resetFilters}
           activeCount={activeCount}
@@ -173,7 +179,7 @@ export function EventsCatalogue() {
       ) : null}
 
       {!eventsQuery.isLoading && !eventsQuery.isError && total === 0 ? (
-        <div className="mt-16 rounded-lg border border-dashed px-6 py-20 text-center">
+        <div className="mt-10 rounded-lg border border-dashed px-6 py-14 text-center">
           <p className="text-sm font-medium">No events found</p>
           <p className="mx-auto mt-1 max-w-sm text-sm leading-relaxed text-muted-foreground">
             {hasFilters
