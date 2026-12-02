@@ -27,6 +27,7 @@ const BACKEND_URL = (process.env.BACKEND_URL ?? "http://localhost:8000").replace
 );
 const BACKEND_API = `${BACKEND_URL}/api/v1`;
 const REFRESH_COOKIE = "eventdesk_refresh";
+const ROLE_COOKIE = "eventdesk_role";
 const POSTGRES_CONTAINER = process.env.POSTGRES_CONTAINER ?? "eventdesk-postgres";
 const POSTGRES_USER = process.env.POSTGRES_USER ?? "eventdesk";
 const POSTGRES_DB = process.env.POSTGRES_DB ?? "eventdesk_db";
@@ -115,9 +116,9 @@ function setCookieHeaders(response) {
   return raw ? [raw] : [];
 }
 
-function findRefreshCookie(response) {
+function findCookie(response, name) {
   const header = setCookieHeaders(response).find((value) =>
-    value.startsWith(`${REFRESH_COOKIE}=`),
+    value.startsWith(`${name}=`),
   );
 
   if (!header) {
@@ -125,7 +126,7 @@ function findRefreshCookie(response) {
   }
 
   const [pair, ...attributes] = header.split(";").map((part) => part.trim());
-  const value = decodeURIComponent(pair.slice(`${REFRESH_COOKIE}=`.length));
+  const value = decodeURIComponent(pair.slice(`${name}=`.length));
   const normalized = attributes.map((attribute) => attribute.toLowerCase());
 
   return {
@@ -143,6 +144,14 @@ function findRefreshCookie(response) {
       .find((attribute) => attribute.startsWith("max-age="))
       ?.slice("max-age=".length),
   };
+}
+
+function findRefreshCookie(response) {
+  return findCookie(response, REFRESH_COOKIE);
+}
+
+function findRoleCookie(response) {
+  return findCookie(response, ROLE_COOKIE);
 }
 
 async function readJson(response) {
@@ -252,18 +261,27 @@ async function createTestUser(email) {
   return password;
 }
 
-function assertCookieFlags(cookie, label) {
-  assert(cookie, `${label}: the BFF did not set ${REFRESH_COOKIE}.`);
-  assert(cookie.value, `${label}: the refresh cookie is empty.`);
-  assert(cookie.httpOnly, `${label}: refresh cookie is missing HttpOnly.`);
+function assertCookieFlags(cookie, label, name = REFRESH_COOKIE) {
+  assert(cookie, `${label}: the BFF did not set ${name}.`);
+  assert(cookie.value, `${label}: ${name} cookie is empty.`);
+  assert(cookie.httpOnly, `${label}: ${name} cookie is missing HttpOnly.`);
   assert(
     cookie.sameSite === "lax",
-    `${label}: refresh cookie SameSite is ${cookie.sameSite ?? "missing"}, expected lax.`,
+    `${label}: ${name} cookie SameSite is ${cookie.sameSite ?? "missing"}, expected lax.`,
   );
-  assert(cookie.path === "/", `${label}: refresh cookie Path is not /.`);
+  assert(cookie.path === "/", `${label}: ${name} cookie Path is not /.`);
   if (EXPECT_SECURE_COOKIE) {
-    assert(cookie.secure, `${label}: refresh cookie is missing Secure.`);
+    assert(cookie.secure, `${label}: ${name} cookie is missing Secure.`);
   }
+}
+
+function assertRoleCookie(response, expectedRole, label) {
+  const roleCookie = findRoleCookie(response);
+  assertCookieFlags(roleCookie, label, ROLE_COOKIE);
+  assert(
+    roleCookie.value === expectedRole,
+    `${label}: expected ${ROLE_COOKIE}=${expectedRole}, got ${roleCookie.value}.`,
+  );
 }
 
 function assertNoRefreshToken(data, label) {
@@ -325,6 +343,7 @@ async function main() {
       loginUser = data.user;
       loginCookie = findRefreshCookie(response);
       assertCookieFlags(loginCookie, "Login");
+      assertRoleCookie(response, data.user.role, "Login");
 
       const leaked = JSON.stringify(data).includes("refresh_token");
       assert(!leaked, "Login response body mentions refresh_token.");
@@ -344,6 +363,7 @@ async function main() {
       assertNoRefreshToken(data, "Session restore");
       sessionCookie = findRefreshCookie(response);
       assertCookieFlags(sessionCookie, "Session restore");
+      assertRoleCookie(response, data.user.role, "Session restore");
       assert(
         sessionCookie.value !== loginCookie.value,
         "Session restore did not rotate the refresh token.",
@@ -370,6 +390,7 @@ async function main() {
       rotatedCookie = findRefreshCookie(response);
       rotatedAccessToken = data.access_token;
       assertCookieFlags(rotatedCookie, "Refresh");
+      assertRoleCookie(response, data.user.role, "Refresh");
       assert(
         rotatedCookie.value !== sessionCookie.value,
         "Refresh did not rotate the refresh token.",
@@ -396,6 +417,11 @@ async function main() {
       assert(response.status === 204, `Logout failed with status ${response.status}.`);
       const cleared = findRefreshCookie(response);
       assert(cleared && cleared.maxAge === "0", "Logout did not clear the cookie.");
+      const clearedRole = findRoleCookie(response);
+      assert(
+        clearedRole && clearedRole.maxAge === "0",
+        "Logout did not clear the role cookie.",
+      );
 
       assert(
         (await backendRefresh(rotatedCookie.value)) === 401,
@@ -441,6 +467,11 @@ async function main() {
         assert(
           cleared && cleared.maxAge === "0",
           "Expired-access logout did not clear the cookie.",
+        );
+        const clearedRole = findRoleCookie(response);
+        assert(
+          clearedRole && clearedRole.maxAge === "0",
+          "Expired-access logout did not clear the role cookie.",
         );
 
         assert(
