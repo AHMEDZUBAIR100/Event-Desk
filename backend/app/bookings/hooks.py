@@ -1,12 +1,13 @@
 """Post-commit side-effect hooks for booking lifecycle events (ADR 003).
 
-These stubs are invoked strictly *after* the database transaction commits.
-Day 4 will replace the no-op bodies with Celery notification dispatches and
-Redis pub/sub WebSocket broadcasts without changing transaction boundaries.
+These hooks are invoked strictly *after* the database transaction commits.
 """
 
 import logging
 import uuid
+
+from app.models.notification import NotificationType
+from app.tasks.notifications import deliver_notification_task
 
 logger = logging.getLogger(__name__)
 
@@ -17,14 +18,20 @@ async def on_booking_confirmed(
     user_id: uuid.UUID,
     event_id: uuid.UUID,
     quantity: int,
+    event_title: str | None = None,
 ) -> None:
-    """Stub hook called after a booking commits successfully."""
-    logger.debug(
-        "Post-commit hook on_booking_confirmed booking_id=%s user_id=%s event_id=%s qty=%d",
-        booking_id,
-        user_id,
-        event_id,
-        quantity,
+    """Dispatch a ``booking_confirmed`` Celery notification after commit."""
+    label = f"'{event_title}'" if event_title else "your event"
+    deliver_notification_task.delay(
+        user_id=str(user_id),
+        notification_type=NotificationType.BOOKING_CONFIRMED.value,
+        title=f"Booking confirmed{f': {event_title}' if event_title else ''}",
+        body=f"Your booking for {quantity} ticket(s) to {label} is confirmed.",
+        data={
+            "booking_id": str(booking_id),
+            "event_id": str(event_id),
+            "quantity": quantity,
+        },
     )
 
 
