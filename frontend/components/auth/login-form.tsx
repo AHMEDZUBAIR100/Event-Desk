@@ -24,6 +24,25 @@ const loginSchema = z.object({
 
 type LoginValues = z.infer<typeof loginSchema>;
 
+function getSafeNextPath(): string {
+  if (typeof window === "undefined") {
+    return "/events";
+  }
+
+  const next = new URLSearchParams(window.location.search).get("next");
+  if (
+    !next ||
+    !next.startsWith("/") ||
+    next.startsWith("//") ||
+    next.startsWith("/login") ||
+    next.startsWith("/register")
+  ) {
+    return "/events";
+  }
+
+  return next;
+}
+
 export function LoginForm() {
   const router = useRouter();
   const { login, status } = useAuth();
@@ -40,7 +59,7 @@ export function LoginForm() {
 
   useEffect(() => {
     if (status === "authenticated") {
-      router.replace("/events");
+      router.replace(getSafeNextPath());
     }
   }, [status, router]);
 
@@ -51,7 +70,7 @@ export function LoginForm() {
       const auth = await loginRequest(values);
       login(auth);
       toast.success("Signed in");
-      router.replace("/events");
+      router.replace(getSafeNextPath());
     } catch (error) {
       setFormError(
         error instanceof ApiError
