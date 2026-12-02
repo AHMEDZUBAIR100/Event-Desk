@@ -355,12 +355,21 @@ Query parameters:
 
 ---
 
-## 5. Reviews (`/api/v1/reviews`)
+## 5. Reviews (`/api/v1/events/{id}/reviews` & `/api/v1/reviews`)
 
 | Method | Endpoint | Auth Required | Description |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/events/{id}/reviews` | Attendee (Booked) | Submit a review (1-5 stars + text) for an attended event. |
-| `GET` | `/events/{id}/reviews` | None | List reviews for an event. |
+| `GET` | `/events/{id}/reviews` | None | Paginated top-level reviews (`page`, `size`) with one-level `replies`, parsed `@mentions`, and `average_rating`. Returns `404` for missing, soft-deleted, or `draft` events. |
+| `POST` | `/events/{id}/reviews` | Authenticated | Create a top-level review (confirmed non-deleted booking required; `rating` 1–5; one active review per user per event) or a one-level reply when `parent_id` is supplied (event organizer or `admin` only; `rating` must be omitted). |
+| `POST` | `/reviews/{id}/replies` | Organizer (Event Owner) / Admin | Create a one-level reply to a top-level review. Replying to a reply returns `400`. |
+| `PATCH` | `/reviews/{id}` | Author / Admin | Edit `rating` and/or `comment` on own review/reply (or any for `admin`). Rejects `rating` on replies (`422`). Dispatches `mention` notifications for newly added `@mentions` after commit. |
+| `DELETE` | `/reviews/{id}` | Author / Admin | Soft-delete own review/reply (or any for `admin`). Deleting a top-level review cascades soft-delete to its active replies. Returns `204`. |
+
+### 5.1 Review rules & side effects
+
+- `@mentions` are parsed from `comment` (`@handle` or `@email@domain.tld`) and exposed in `mentions`. Plain email addresses without a leading `@` are ignored.
+- Audit actions `REVIEW_CREATE`, `REVIEW_REPLY_CREATE`, `REVIEW_UPDATE`, and `REVIEW_DELETE` are written in the same transaction.
+- Post-commit Celery hooks trigger `new_review` (to the event organizer) and `mention` (to resolved active users excluding the author) strictly after `db.commit()`.
 
 ---
 
@@ -368,10 +377,13 @@ Query parameters:
 
 | Method | Endpoint | Auth Required | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/notifications` | Authenticated | List user notifications. |
-| `PATCH`| `/notifications/{id}/read` | Authenticated | Mark notification as read. |
-| `WS` | `/ws/events/{id}` | None / Token | WebSocket channel for real-time ticket availability count. |
-| `WS` | `/ws/notifications` | Authenticated | Real-time user alert channel. |
+| `GET` | `/notifications` | Authenticated | List current user's notifications with pagination (`page`, `size`), optional `type` filter (`booking_confirmed`, `event_cancelled`, `new_review`, `mention`, etc.), and optional `is_read` filter. |
+| `GET` | `/notifications/unread-count` | Authenticated | Return `{"unread_count": <int>}` for the current user. |
+| `PATCH` | `/notifications/read-all` | Authenticated | Mark all unread notifications for the current user as read; returns `{"updated_count": <int>}`. |
+| `PATCH` | `/notifications/{id}/read` | Owner | Mark a single notification as read (`403` for other users, `404` if missing). |
+| `PATCH` | `/notifications/{id}/unread` | Owner | Mark a single notification as unread (`403` for other users, `404` if missing). |
+| `WS` | `/ws/events/{id}` | None / Token | WebSocket channel for real-time ticket availability count (upcoming Day 4). |
+| `WS` | `/ws/notifications` | Authenticated | Real-time user alert channel (upcoming Day 4). |
 
 ---
 
