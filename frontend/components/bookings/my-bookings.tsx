@@ -28,6 +28,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { FilterPills } from "@/components/ui/filter-pills";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cancelBooking, getMyBookings } from "@/lib/api/bookings";
 import { ApiError } from "@/lib/api/client";
@@ -128,6 +129,28 @@ export function MyBookings() {
     setPage(1);
   }
 
+  if (authStatus === "anonymous") {
+    return (
+      <div className="page-shell">
+        <div className="rounded-lg border border-dashed px-6 py-14 text-center">
+          <Ticket
+            className="mx-auto h-6 w-6 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <h1 className="mt-3 text-base font-medium">Sign in required</h1>
+          <p className="mx-auto mt-1 max-w-sm text-sm leading-relaxed text-muted-foreground">
+            Sign in to view and manage your ticket bookings.
+          </p>
+          <div className="mt-5">
+            <Button size="sm" asChild>
+              <Link href="/login">Sign in</Link>
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="page-shell">
       <div className="max-w-2xl">
@@ -138,23 +161,12 @@ export function MyBookings() {
       </div>
 
       <div className="mt-8 flex flex-wrap items-center justify-between gap-4 border-b pb-4">
-        <div
-          className="flex items-center gap-2"
-          role="group"
-          aria-label="Filter bookings by status"
-        >
-          {statusFilters.map((filter) => (
-            <Button
-              key={filter.value}
-              type="button"
-              size="sm"
-              variant={statusFilter === filter.value ? "default" : "secondary"}
-              onClick={() => handleFilterChange(filter.value)}
-            >
-              {filter.label}
-            </Button>
-          ))}
-        </div>
+        <FilterPills
+          options={statusFilters}
+          value={statusFilter}
+          onChange={handleFilterChange}
+          ariaLabel="Filter bookings by status"
+        />
 
         <p className="text-sm text-muted-foreground" aria-live="polite">
           {isLoading
@@ -191,7 +203,7 @@ export function MyBookings() {
       ) : null}
 
       {!isLoading && !bookingsQuery.isError && total === 0 ? (
-        <div className="mt-16 rounded-lg border border-dashed px-6 py-20 text-center">
+        <div className="mt-10 rounded-lg border border-dashed px-6 py-14 text-center">
           <Ticket
             className="mx-auto h-6 w-6 text-muted-foreground"
             aria-hidden="true"
@@ -248,7 +260,7 @@ export function MyBookings() {
                       ) : null}
                     </div>
 
-                    <h2 className="text-event-title tracking-tight">
+                    <h2 className="text-[17px] font-medium leading-snug tracking-tight">
                       <Link
                         href={`/events/${booking.event.id}`}
                         className="underline-offset-4 hover:underline"
@@ -378,6 +390,7 @@ export function MyBookings() {
             </Button>
             <Button
               type="button"
+              variant="destructive"
               disabled={!bookingToCancel || cancelMutation.isPending}
               onClick={() => {
                 if (bookingToCancel) {
