@@ -12,7 +12,7 @@
 | **TASK-006** | Day 2: Frontend event catalogue & detail view | Frontend Agent | `DONE` | TASK-005 |
 | **TASK-007** | Day 3: Booking & Cancellation service with row locking | Backend + Database | `DONE` | TASK-005 |
 | **TASK-008** | Day 3: Concurrency proof test (50 concurrent requests) | Backend Agent | `DONE` | TASK-007 |
-| **TASK-009** | Day 4: Reviews, WebSockets & Celery background tasks | Backend + Frontend | `TODO` | TASK-007 |
+| **TASK-009** | Day 4: Reviews, WebSockets & Celery background tasks | Backend + Frontend | `IN_PROGRESS` | TASK-007 |
 | **TASK-010** | Day 5: Dashboards, CI integration & full test audit | All | `TODO` | TASK-009 |
 
 ## Verification evidence (2026-11-13)
@@ -59,4 +59,12 @@
 - Frontend API types: regenerated `frontend/types/api.ts` from FastAPI OpenAPI schema (`openapi-typescript`).
 - Frontend checks: `cd frontend && npm run lint && npm run typecheck && npm run build` → **passed** (`/events/[id]` interactive booking panel + `/bookings` page with status filters, pagination, and cancel confirmation dialog).
 - Ready to begin **Day 4 (`TASK-009`)**.
+
+## Day 4 Tasks 1–2 Verification (`app/reviews`, `app/notifications`, `app/tasks`)
+
+- Alembic migrations: `002_reviews_soft_delete_and_constraints` (`b7d67ce97c86`) and `003_notifications_day4_types` (`291ea1947a2d`, head).
+- Backend lint & format: `cd backend && .venv/bin/ruff check . && .venv/bin/ruff format --check .` → **passed** (`94 files already formatted`).
+- Backend full test suite: `cd backend && .venv/bin/python -m pytest -v` → **174 passed in 69.78s** (all prior 154 Day 0–3 tests + 12 new `tests/test_reviews/` tests + 8 new `tests/test_notifications/` tests with Celery eager mode).
+- `app/reviews`: confirmed-booking gate, 1–5 rating check, partial unique index for one active review per user per event, one-level replies (organizer/admin only, no reply-to-reply), author/admin edit & soft-delete (cascading to replies), `@mention` parser & active-user resolver, audit logs.
+- `app/notifications` & `app/tasks`: `create_notification()` service, Celery tasks (`deliver_notification_task`, `notify_event_cancelled_task`) with SMTP delivery helper, paginated list with `type`/`is_read` filters, read/unread/read-all/unread-count endpoints, post-commit wiring across bookings (`booking_confirmed`), event cancellations (`event_cancelled`), and reviews (`new_review`, `mention`).
 
