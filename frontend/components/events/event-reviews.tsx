@@ -16,7 +16,7 @@ import {
   Trash2,
 } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
@@ -112,6 +112,14 @@ function StarRatingSelector({
   onChange: (next: number) => void;
   disabled?: boolean;
 }) {
+  const buttonRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const activeStar = value >= 1 && value <= 5 ? value : 1;
+
+  function selectStar(next: number) {
+    onChange(next);
+    buttonRefs.current[next - 1]?.focus();
+  }
+
   return (
     <div
       role="radiogroup"
@@ -124,12 +132,32 @@ function StarRatingSelector({
         return (
           <button
             key={star}
+            ref={(el) => {
+              buttonRefs.current[star - 1] = el;
+            }}
             type="button"
             role="radio"
             aria-checked={selected}
             aria-label={`${star} ${star === 1 ? "star" : "stars"}`}
+            tabIndex={star === activeStar ? 0 : -1}
             disabled={disabled}
             onClick={() => onChange(star)}
+            onKeyDown={(e) => {
+              if (disabled) return;
+              if (e.key === "ArrowRight" || e.key === "ArrowUp") {
+                e.preventDefault();
+                selectStar(Math.min(5, activeStar + 1));
+              } else if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
+                e.preventDefault();
+                selectStar(Math.max(1, activeStar - 1));
+              } else if (e.key === "Home") {
+                e.preventDefault();
+                selectStar(1);
+              } else if (e.key === "End") {
+                e.preventDefault();
+                selectStar(5);
+              }
+            }}
             className="rounded-sm p-1 transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
           >
             <Star
@@ -217,6 +245,11 @@ export function EventReviews({
     isReply: boolean;
   } | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [alreadyReviewed, setAlreadyReviewed] = useState(false);
+
+  useEffect(() => {
+    setAlreadyReviewed(false);
+  }, [eventId, user?.id]);
 
   const reviewsQuery = useQuery({
     queryKey: ["reviews", eventId, page],
@@ -245,10 +278,17 @@ export function EventReviews({
     onSuccess: () => {
       form.reset({ rating: 5, comment: "" });
       setPage(1);
+      setAlreadyReviewed(true);
       toast.success("Review submitted");
       void queryClient.invalidateQueries({ queryKey: ["reviews", eventId] });
     },
     onError: (error) => {
+      if (error instanceof ApiError && error.status === 409) {
+        setAlreadyReviewed(true);
+        setSubmitError(null);
+        toast.info("You have already reviewed this event.");
+        return;
+      }
       setSubmitError(
         error instanceof ApiError
           ? error.message
@@ -314,13 +354,16 @@ export function EventReviews({
   });
 
   const deleteMutation = useMutation({
-    mutationFn: (reviewId: string) => deleteReview(reviewId),
+    mutationFn: ({ id }: { id: string; isReply: boolean }) => deleteReview(id),
     onMutate: () => {
       setDeleteError(null);
     },
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
+      if (!variables.isReply) {
+        setAlreadyReviewed(false);
+      }
       setDeleteTarget(null);
-      toast.success("Review deleted");
+      toast.success(variables.isReply ? "Reply deleted" : "Review deleted");
       void queryClient.invalidateQueries({ queryKey: ["reviews", eventId] });
     },
     onError: (error) => {
@@ -337,9 +380,9 @@ export function EventReviews({
   const averageRating = reviewsQuery.data?.average_rating ?? null;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
-  const userHasReviewed = Boolean(
-    user && items.some((review) => review.user_id === user.id),
-  );
+  const userHasReviewed =
+    alreadyReviewed ||
+    Boolean(user && items.some((review) => review.user_id === user.id));
   const canReply = Boolean(
     user && (user.role === "admin" || user.id === organizerId),
   );
@@ -434,7 +477,12 @@ export function EventReviews({
               <Link href="/login">Sign in to review</Link>
             </Button>
           </div>
-        ) : userHasReviewed ? null : (
+        ) : userHasReviewed ? (
+          <div className="rounded-lg border px-5 py-3.5 text-xs text-muted-foreground">
+            You have already reviewed this event. You can edit or delete your
+            review below.
+          </div>
+        ) : (
           <form
             onSubmit={form.handleSubmit((values) => createMutation.mutate(values))}
             className="rounded-lg border p-5"
@@ -470,11 +518,21 @@ export function EventReviews({
               <Textarea
                 id="review-comment"
                 placeholder="Share what you thought about the event…"
+                aria-invalid={Boolean(form.formState.errors.comment)}
+                aria-describedby={
+                  form.formState.errors.comment
+                    ? "review-comment-error"
+                    : undefined
+                }
                 disabled={createMutation.isPending}
                 {...form.register("comment")}
               />
               {form.formState.errors.comment ? (
-                <p className="text-xs text-foreground">
+                <p
+                  id="review-comment-error"
+                  role="alert"
+                  className="text-xs font-medium text-destructive"
+                >
                   {form.formState.errors.comment.message}
                 </p>
               ) : null}
@@ -512,7 +570,7 @@ export function EventReviews({
             </AlertDescription>
           </Alert>
         ) : items.length === 0 ? (
-          <div className="rounded-lg border border-dashed px-6 py-10 text-center">
+          <div className="rounded-lg border border-dashed px-6 py-14 text-center">
             <p className="text-sm font-medium">No reviews yet</p>
             <p className="mt-1 text-xs text-muted-foreground">
               Reviews from confirmed attendees will appear here.
@@ -619,9 +677,19 @@ export function EventReviews({
                       }
                       disabled={updateMutation.isPending}
                       aria-label="Edit review comment"
+                      aria-invalid={Boolean(editError)}
+                      aria-describedby={
+                        editError ? `edit-${editingTarget.id}-error` : undefined
+                      }
                     />
                     {editError ? (
-                      <p className="text-xs text-foreground">{editError}</p>
+                      <p
+                        id={`edit-${editingTarget.id}-error`}
+                        role="alert"
+                        className="text-xs font-medium text-destructive"
+                      >
+                        {editError}
+                      </p>
                     ) : null}
                     <div className="flex items-center justify-end gap-2">
                       <Button
@@ -662,9 +730,17 @@ export function EventReviews({
                       value={replyComment}
                       onChange={(e) => setReplyComment(e.target.value)}
                       disabled={replyMutation.isPending}
+                      aria-invalid={Boolean(replyError)}
+                      aria-describedby={
+                        replyError ? `reply-${review.id}-error` : undefined
+                      }
                     />
                     {replyError ? (
-                      <p className="mt-1.5 text-xs text-foreground">
+                      <p
+                        id={`reply-${review.id}-error`}
+                        role="alert"
+                        className="mt-1.5 text-xs font-medium text-destructive"
+                      >
                         {replyError}
                       </p>
                     ) : null}
@@ -718,12 +794,12 @@ export function EventReviews({
                               </time>
                             </div>
                             {canManage(reply.user_id) && !isEditingReply ? (
-                              <div className="flex items-center gap-1">
+                              <div className="flex items-center gap-1.5">
                                 <Button
                                   type="button"
                                   variant="ghost"
                                   size="icon"
-                                  className="h-7 w-7"
+                                  className="h-10 w-10 sm:h-9 sm:w-9"
                                   aria-label="Edit reply"
                                   onClick={() => {
                                     setEditError(null);
@@ -735,13 +811,13 @@ export function EventReviews({
                                     });
                                   }}
                                 >
-                                  <Pencil className="h-3 w-3" />
+                                  <Pencil className="h-3.5 w-3.5" />
                                 </Button>
                                 <Button
                                   type="button"
                                   variant="ghost"
                                   size="icon"
-                                  className="h-7 w-7"
+                                  className="h-10 w-10 sm:h-9 sm:w-9"
                                   aria-label="Delete reply"
                                   onClick={() => {
                                     setDeleteError(null);
@@ -751,7 +827,7 @@ export function EventReviews({
                                     });
                                   }}
                                 >
-                                  <Trash2 className="h-3 w-3" />
+                                  <Trash2 className="h-3.5 w-3.5" />
                                 </Button>
                               </div>
                             ) : null}
@@ -773,9 +849,19 @@ export function EventReviews({
                                 }
                                 disabled={updateMutation.isPending}
                                 aria-label="Edit reply comment"
+                                aria-invalid={Boolean(editError)}
+                                aria-describedby={
+                                  editError
+                                    ? `edit-${editingTarget.id}-error`
+                                    : undefined
+                                }
                               />
                               {editError ? (
-                                <p className="text-xs text-foreground">
+                                <p
+                                  id={`edit-${editingTarget.id}-error`}
+                                  role="alert"
+                                  className="text-xs font-medium text-destructive"
+                                >
                                   {editError}
                                 </p>
                               ) : null}
@@ -818,7 +904,10 @@ export function EventReviews({
       {totalPages > 1 ? (
         <>
           <Separator className="mt-6" />
-          <div className="mt-4 flex items-center justify-between text-xs text-muted-foreground">
+          <nav
+            aria-label="Reviews pagination"
+            className="mt-4 flex items-center justify-between text-xs text-muted-foreground"
+          >
             <span>
               Page {page} of {totalPages}
             </span>
@@ -842,7 +931,7 @@ export function EventReviews({
                 Next
               </Button>
             </div>
-          </div>
+          </nav>
         </>
       ) : null}
 
@@ -884,9 +973,13 @@ export function EventReviews({
             </Button>
             <Button
               type="button"
+              variant="destructive"
               onClick={() => {
                 if (deleteTarget) {
-                  deleteMutation.mutate(deleteTarget.id);
+                  deleteMutation.mutate({
+                    id: deleteTarget.id,
+                    isReply: deleteTarget.isReply,
+                  });
                 }
               }}
               disabled={deleteMutation.isPending}
