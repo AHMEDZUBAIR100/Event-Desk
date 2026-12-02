@@ -2,6 +2,7 @@
 
 import uuid
 
+from app.realtime.pubsub import publish_event_availability
 from app.tasks.notifications import notify_event_cancelled_task
 
 
@@ -14,4 +15,16 @@ async def on_event_cancelled(
     notify_event_cancelled_task.delay(
         event_id=str(event_id),
         event_title=event_title,
+    )
+
+
+async def on_event_availability_changed(
+    *,
+    event_id: uuid.UUID,
+    tickets_available: int,
+) -> None:
+    """Broadcast updated ticket availability when event capacity changes."""
+    await publish_event_availability(
+        event_id=event_id,
+        tickets_available=tickets_available,
     )
