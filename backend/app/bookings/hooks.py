@@ -7,6 +7,7 @@ import logging
 import uuid
 
 from app.models.notification import NotificationType
+from app.realtime.pubsub import publish_event_availability
 from app.tasks.notifications import deliver_notification_task
 
 logger = logging.getLogger(__name__)
@@ -57,9 +58,8 @@ async def on_event_availability_changed(
     event_id: uuid.UUID,
     tickets_available: int,
 ) -> None:
-    """Stub hook called after ticket inventory changes commit successfully."""
-    logger.debug(
-        "Post-commit hook on_event_availability_changed event_id=%s tickets_available=%d",
-        event_id,
-        tickets_available,
+    """Broadcast updated ticket availability over Redis pub/sub after commit."""
+    await publish_event_availability(
+        event_id=event_id,
+        tickets_available=tickets_available,
     )
