@@ -1,3 +1,4 @@
+from app.schemas.audit import AuditActorRef, AuditLogListResponse, AuditLogRead
 from app.schemas.auth import (
     AuthResponse,
     LoginRequest,
@@ -49,6 +50,9 @@ from app.schemas.users import AdminUserUpdate, UserRead, UserUpdateMe, UserUpdat
 
 __all__ = [
     "AdminUserUpdate",
+    "AuditActorRef",
+    "AuditLogListResponse",
+    "AuditLogRead",
     "AuthResponse",
     "BookingCreate",
     "BookingEventSummary",
