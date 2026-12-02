@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.bookings import service as booking_service
 from app.core.config import settings
+from app.models.booking import Booking, BookingStatus
 from app.models.event import EventStatus
 from app.models.notification import Notification, NotificationType
 from app.models.user import User
@@ -685,3 +686,200 @@ async def test_reviews_and_mentions_dispatch_notifications_after_commit(
     )
     assert len(org_notifs_after) == 1
     assert inspect.iscoroutinefunction(notification_service.create_notification)
+
+
+@pytest.mark.asyncio
+async def test_notifications_deactivated_user_admin_idor_and_invalid_type(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    attendee_user: User,
+    admin_user: User,
+    deactivated_user: User,
+) -> None:
+    """Deactivated users get 401; admin cannot toggle another user's notification; invalid type -> 422."""
+    notif = await notification_service.create_notification(
+        db_session,
+        user_id=attendee_user.id,
+        notification_type=NotificationType.BOOKING_CONFIRMED,
+        title="Personal",
+        body="Only owner can mark read.",
+    )
+
+    # Deactivated user rejected on all endpoints -> 401
+    for method, url in (
+        ("GET", "/api/v1/notifications"),
+        ("GET", "/api/v1/notifications/unread-count"),
+        ("PATCH", "/api/v1/notifications/read-all"),
+        ("PATCH", f"/api/v1/notifications/{notif.id}/read"),
+        ("PATCH", f"/api/v1/notifications/{notif.id}/unread"),
+    ):
+        resp = await client.request(
+            method,
+            url,
+            headers=deactivated_user.headers,  # type: ignore[attr-defined]
+        )
+        assert resp.status_code == 401
+
+    # Admin cannot mark another user's notification read or unread -> 403
+    assert (
+        await client.patch(
+            f"/api/v1/notifications/{notif.id}/read",
+            headers=admin_user.headers,  # type: ignore[attr-defined]
+        )
+    ).status_code == 403
+    assert (
+        await client.patch(
+            f"/api/v1/notifications/{notif.id}/unread",
+            headers=admin_user.headers,  # type: ignore[attr-defined]
+        )
+    ).status_code == 403
+
+    # Invalid type query filter -> 422
+    bad_type = await client.get(
+        "/api/v1/notifications?type=nonexistent_type",
+        headers=attendee_user.headers,  # type: ignore[attr-defined]
+    )
+    assert bad_type.status_code == 422
+
+    # Mark all read twice: second call is an idempotent no-op with updated_count == 0
+    first_all = await client.patch(
+        "/api/v1/notifications/read-all",
+        headers=attendee_user.headers,  # type: ignore[attr-defined]
+    )
+    assert first_all.status_code == 200
+    assert first_all.json()["updated_count"] == 1
+
+    second_all = await client.patch(
+        "/api/v1/notifications/read-all",
+        headers=attendee_user.headers,  # type: ignore[attr-defined]
+    )
+    assert second_all.status_code == 200
+    assert second_all.json()["updated_count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_event_cancelled_skips_soft_deleted_bookings_and_deactivated_users(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    attendee_user: User,
+    second_attendee: User,
+    deactivated_user: User,
+    organizer_user: User,
+    make_notif_event: Any,
+) -> None:
+    """Event cancellation notifies active ticket holders only, skipping deleted bookings & inactive users."""
+    event = await make_notif_event(title="Selective Cancel Event", total_tickets=20)
+
+    # attendee_user: active confirmed booking (SHOULD be notified)
+    active_booking = Booking(
+        user_id=attendee_user.id,
+        event_id=event.id,
+        quantity=1,
+        total_price=event.price,
+        status=BookingStatus.CONFIRMED,
+    )
+    # second_attendee: soft-deleted confirmed booking (should NOT be notified)
+    deleted_booking = Booking(
+        user_id=second_attendee.id,
+        event_id=event.id,
+        quantity=1,
+        total_price=event.price,
+        status=BookingStatus.CONFIRMED,
+        deleted_at=datetime.now(UTC),
+    )
+    # deactivated_user: confirmed booking for inactive user (should NOT be notified)
+    inactive_booking = Booking(
+        user_id=deactivated_user.id,
+        event_id=event.id,
+        quantity=1,
+        total_price=event.price,
+        status=BookingStatus.CONFIRMED,
+    )
+    db_session.add_all([active_booking, deleted_booking, inactive_booking])
+    await db_session.commit()
+
+    cancel_resp = await client.patch(
+        f"/api/v1/events/{event.id}",
+        headers=organizer_user.headers,  # type: ignore[attr-defined]
+        json={"status": EventStatus.CANCELLED.value},
+    )
+    assert cancel_resp.status_code == 200
+
+    for uid, expected in (
+        (attendee_user.id, 1),
+        (second_attendee.id, 0),
+        (deactivated_user.id, 0),
+    ):
+        count = int(
+            (
+                await db_session.execute(
+                    select(func.count(Notification.id)).where(
+                        Notification.user_id == uid,
+                        Notification.type == NotificationType.EVENT_CANCELLED,
+                    )
+                )
+            ).scalar_one()
+        )
+        assert count == expected
+
+
+@pytest.mark.asyncio
+async def test_organizer_self_review_and_mention_alias_edit_no_duplicate_notifications(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    organizer_user: User,
+    second_attendee: User,
+    make_notif_event: Any,
+) -> None:
+    """Organizer reviewing own event sends no new_review to self; alias edit sends no duplicate mention."""
+    event = await make_notif_event(title="Alias Mention Event", total_tickets=20)
+
+    # Organizer books and reviews own event mentioning second_attendee by @handle
+    book_resp = await client.post(
+        f"/api/v1/events/{event.id}/bookings",
+        headers=organizer_user.headers,  # type: ignore[attr-defined]
+        json={"quantity": 1},
+    )
+    assert book_resp.status_code == 201
+
+    other_local = second_attendee.email.split("@")[0]
+    rev_resp = await client.post(
+        f"/api/v1/events/{event.id}/reviews",
+        headers=organizer_user.headers,  # type: ignore[attr-defined]
+        json={"rating": 5, "comment": f"Thanks @{other_local} for joining!"},
+    )
+    assert rev_resp.status_code == 201
+    review_id = rev_resp.json()["id"]
+
+    # Organizer should NOT get a new_review notification for reviewing own event
+    org_new_reviews = int(
+        (
+            await db_session.execute(
+                select(func.count(Notification.id)).where(
+                    Notification.user_id == organizer_user.id,
+                    Notification.type == NotificationType.NEW_REVIEW,
+                )
+            )
+        ).scalar_one()
+    )
+    assert org_new_reviews == 0
+
+    # Edit comment replacing @handle with @full_email for the SAME user -> no duplicate mention!
+    edit_resp = await client.patch(
+        f"/api/v1/reviews/{review_id}",
+        headers=organizer_user.headers,  # type: ignore[attr-defined]
+        json={"comment": f"Thanks @{second_attendee.email} for joining!"},
+    )
+    assert edit_resp.status_code == 200
+
+    mention_count = int(
+        (
+            await db_session.execute(
+                select(func.count(Notification.id)).where(
+                    Notification.user_id == second_attendee.id,
+                    Notification.type == NotificationType.MENTION,
+                )
+            )
+        ).scalar_one()
+    )
+    assert mention_count == 1
