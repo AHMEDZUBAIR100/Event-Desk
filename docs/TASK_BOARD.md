@@ -68,3 +68,16 @@
 - `app/reviews`: confirmed-booking gate, 1–5 rating check, partial unique index for one active review per user per event, one-level replies (organizer/admin only, no reply-to-reply), author/admin edit & soft-delete (cascading to replies), `@mention` parser & active-user resolver, audit logs.
 - `app/notifications` & `app/tasks`: `create_notification()` service, Celery tasks (`deliver_notification_task`, `notify_event_cancelled_task`) with SMTP delivery helper, paginated list with `type`/`is_read` filters, read/unread/read-all/unread-count endpoints, post-commit wiring across bookings (`booking_confirmed`), event cancellations (`event_cancelled`), and reviews (`new_review`, `mention`).
 
+## Day 4 Tasks 3–5 Verification (WebSockets, Audit Logs & Live Frontend UI)
+
+- `app/realtime`: `/ws/events/{id}` and `/ws/notifications?token=<access_token>` backed by Redis pub/sub (`eventdesk:events:{id}` & `eventdesk:notifications:{user_id}`), wired into booking/cancellation/capacity hooks and Celery `deliver_notification_task`.
+- `app/audit`: admin-only `GET /api/v1/audit-logs` with pagination and `actor_id`, `action`, `entity_type`, `date_from`, `date_to` filters; verified end-to-end audit rows for `EVENT_CREATE`, `EVENT_CANCEL`, `ADMIN_UPDATE_USER` (role change), `BOOKING_CREATE`, and `BOOKING_CANCEL`.
+- `frontend`: regenerated `types/api.ts`, added `useWebSocket` hook with exponential-backoff reconnect + keepalive, live ticket counter animation and reviews section (stars, replies, edit/delete, `@mentions`) on `/events/[id]`, live navbar `NotificationBell` dropdown, and `/notifications` page with type/unread filters.
+- Verification: `cd backend && .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/python -m pytest -v` → **179 passed in 70.01s** (`105 files already formatted`); `cd frontend && npm run lint && npm run typecheck && npm run build` → **passed** (`0` lint errors/warnings, Next.js build exited `0` with `/notifications` and `/events/[id]`).
+
+## Day 4 Full Review & Hardening Verification
+
+- Fixed WebSocket DB connection pool exhaustion (`get_ws_db_session()` closes immediately after handshake), draft-event WS probing (`status != draft`), Redis stream failure/cleanup handling (`asyncio.wait` + `WS_1011_INTERNAL_ERROR`), review draft-event check and mention-alias edit deduplication, frontend `useWebSocket` code `1008` stop-retry, `event_cancelled` notification links (`/bookings`), per-row toggle disable state, and trailing-punctuation mention highlighting.
+- Added 10 new edge-case, concurrency, and E2E tests (5-concurrent duplicate review race test, dual-channel `/ws/events/{id}` + `/ws/notifications` booking E2E test, DB-session-closed-before-streaming test, Redis subscribe error test, capacity-update broadcast test, deactivated/admin-IDOR/soft-deleted-booking notification tests, organizer self-review & mention-alias edit dedup test, review audit lifecycle & null-actor system log test).
+- Final verification: `cd backend && .venv/bin/alembic current && .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/python -m pytest -v` → **189 passed in 81.79s** (`291ea1947a2d (head)`, `105 files already formatted`); `cd frontend && npm run lint && npm run typecheck && npm run build` → **passed** (`0` errors/warnings).
+
