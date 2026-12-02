@@ -14,6 +14,7 @@ import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { FilterPills } from "@/components/ui/filter-pills";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api/client";
@@ -125,6 +126,28 @@ export function NotificationsPageClient() {
   const unreadCount = unreadQuery.data?.unread_count ?? 0;
   const isLoading = authStatus === "loading" || notificationsQuery.isLoading;
 
+  if (authStatus === "anonymous") {
+    return (
+      <div className="page-shell">
+        <div className="rounded-lg border border-dashed px-6 py-14 text-center">
+          <Bell
+            className="mx-auto h-6 w-6 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <h1 className="mt-3 text-base font-medium">Sign in required</h1>
+          <p className="mx-auto mt-1 max-w-sm text-sm leading-relaxed text-muted-foreground">
+            Sign in to view your notifications and manage read status.
+          </p>
+          <div className="mt-5">
+            <Button size="sm" asChild>
+              <Link href="/login">Sign in</Link>
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="page-shell">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -142,6 +165,7 @@ export function NotificationsPageClient() {
             type="button"
             variant={unreadOnly ? "default" : "secondary"}
             size="sm"
+            aria-pressed={unreadOnly}
             onClick={() => {
               setUnreadOnly((prev) => !prev);
               setPage(1);
@@ -163,34 +187,16 @@ export function NotificationsPageClient() {
       </div>
 
       {/* Type filter pills */}
-      <div
-        className="mt-6 flex flex-wrap items-center gap-2"
-        role="group"
-        aria-label="Filter notifications by type"
-      >
-        {typeFilters.map((filter) => {
-          const active = typeFilter === filter.value;
-          return (
-            <button
-              key={filter.value}
-              type="button"
-              aria-pressed={active}
-              onClick={() => {
-                setTypeFilter(filter.value);
-                setPage(1);
-              }}
-              className={cn(
-                "rounded-full border px-3 py-1.5 text-xs font-medium transition-colors",
-                active
-                  ? "border-foreground bg-foreground text-background"
-                  : "border-border bg-background text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {filter.label}
-            </button>
-          );
-        })}
-      </div>
+      <FilterPills
+        className="mt-6"
+        options={typeFilters}
+        value={typeFilter}
+        onChange={(next) => {
+          setTypeFilter(next);
+          setPage(1);
+        }}
+        ariaLabel="Filter notifications by type"
+      />
 
       <Separator className="my-6" />
 
@@ -313,7 +319,10 @@ export function NotificationsPageClient() {
       )}
 
       {totalPages > 1 ? (
-        <div className="mt-8 flex items-center justify-between border-t pt-4 text-xs text-muted-foreground">
+        <nav
+          aria-label="Notifications pagination"
+          className="mt-8 flex items-center justify-between border-t pt-4 text-xs text-muted-foreground"
+        >
           <span>
             Page {page} of {totalPages}
           </span>
@@ -337,7 +346,7 @@ export function NotificationsPageClient() {
               Next
             </Button>
           </div>
-        </div>
+        </nav>
       ) : null}
     </div>
   );
