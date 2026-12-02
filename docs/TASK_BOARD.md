@@ -13,7 +13,7 @@
 | **TASK-007** | Day 3: Booking & Cancellation service with row locking | Backend + Database | `DONE` | TASK-005 |
 | **TASK-008** | Day 3: Concurrency proof test (50 concurrent requests) | Backend Agent | `DONE` | TASK-007 |
 | **TASK-009** | Day 4: Reviews, WebSockets & Celery background tasks | Backend + Frontend | `IN_PROGRESS` | TASK-007 |
-| **TASK-010** | Day 5: Dashboards, CI integration & full test audit | All | `TODO` | TASK-009 |
+| **TASK-010** | Day 5: Dashboards, CI integration & full test audit | All | `IN_PROGRESS` | TASK-009 |
 
 ## Verification evidence (2026-11-13)
 
@@ -80,4 +80,33 @@
 - Fixed WebSocket DB connection pool exhaustion (`get_ws_db_session()` closes immediately after handshake), draft-event WS probing (`status != draft`), Redis stream failure/cleanup handling (`asyncio.wait` + `WS_1011_INTERNAL_ERROR`), review draft-event check and mention-alias edit deduplication, frontend `useWebSocket` code `1008` stop-retry, `event_cancelled` notification links (`/bookings`), per-row toggle disable state, and trailing-punctuation mention highlighting.
 - Added 10 new edge-case, concurrency, and E2E tests (5-concurrent duplicate review race test, dual-channel `/ws/events/{id}` + `/ws/notifications` booking E2E test, DB-session-closed-before-streaming test, Redis subscribe error test, capacity-update broadcast test, deactivated/admin-IDOR/soft-deleted-booking notification tests, organizer self-review & mention-alias edit dedup test, review audit lifecycle & null-actor system log test).
 - Final verification: `cd backend && .venv/bin/alembic current && .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/python -m pytest -v` → **189 passed in 81.79s** (`291ea1947a2d (head)`, `105 files already formatted`); `cd frontend && npm run lint && npm run typecheck && npm run build` → **passed** (`0` errors/warnings).
+
+## Day 5 Part A Verification (Organizer Dashboard, Admin Area, Recharts Stats & Role Protection)
+
+- Backend (`app/events`, `app/bookings`): added organizer/admin `GET /api/v1/events/mine` (with `tickets_sold`, `revenue`, `bookings_count`), `GET /api/v1/events/stats` (KPI totals, `revenue_by_event`, `sales_over_time`), and `GET /api/v1/events/{id}/bookings` (with `owner` / `admin` RBAC + IDOR check).
+- Frontend: added `recharts` analytics (`StatsCharts`), `/dashboard` (`OrganizerDashboard`, `EventFormDialog`, `EventBookingsDialog`), `/admin` (`AdminDashboard` with Users role/activation controls, Audit Logs filters, and Platform Stats), role-guarded `middleware.ts` via `eventdesk_role` HttpOnly cookie, and role-gated navbar links.
+- Verification: `cd frontend && npm run lint && npm run typecheck && npm run build` → **passed** (`0` lint errors/warnings, static/server build exited `0`); `cd backend && .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/python -m pytest -v` → **191 passed in 83.80s** (`106 files already formatted`).
+
+## Day 5 Part B Verification (Frontend UX & Accessibility Polish)
+
+- Fixed all 16 audited frontend UX issues across global styles, navigation, catalogue, event detail, reviews, bookings, notifications, organizer dashboard, and admin area while strictly preserving the monochrome design system:
+  - Dark mode & charts: added explicit `color-scheme: light` / `color-scheme: dark` in `frontend/app/globals.css`, differentiated monochrome `destructive` button variant in `frontend/components/ui/button.tsx`, and added `minWidth={0} minHeight={260}` + `fillOpacity={0.18}` on `StatsCharts`.
+  - Accessibility: added skip-to-main-content link + `#main-content` target in `frontend/app/layout.tsx`, roving `tabIndex` + Arrow/Home/End keyboard navigation on `StarRatingSelector`, `aria-invalid` + `aria-describedby` + `role="alert"` on validated forms/inputs, `focus-within` card focus ring in `EventCard`, semantic `<fieldset>/<legend>` for tags, `<caption className="sr-only">` + `scope="col"` on admin tables, `aria-label` on pagination `<nav>` elements, `aria-current="page"` on nav links, and enlarged reply touch targets.
+  - Loading/error/empty states & responsive layout: taxonomy loading/error retry states in `CatalogueFilterBar` and `EventFormDialog`, error toasts + dropdown retry in `NotificationBell`, anonymous sign-in prompts on `/bookings` & `/notifications`, 409/duplicate-review state in `EventReviews`, sticky booking panel + `app/events/[id]/loading.tsx` + `text-page-title` alignment on `EventDetail`, shared `FilterPills` component + standardized `py-14` empty states, stacked mobile card views for admin Users and Audit Logs panels, flat mobile drawer auth footer in `SiteHeader`, and `grid-cols-2 sm:grid-cols-3` metric wrapping on `OrganizerDashboard`.
+- Verification: `cd frontend && npm run lint && npm run typecheck && npm run build` → **passed** (`0` ESLint errors/warnings, `tsc --noEmit` exited `0`, Next.js `15.5.29` build exited `0` across all 15 static/dynamic pages).
+
+## Full-Stack Frontend ↔ Backend Integration Verification
+
+- Closed integration edge cases and synced live environment configuration:
+  - Added `queryClient.clear()` in `frontend/lib/auth/auth-provider.tsx` across `login`, `logout`, and session-expiry resets so TanStack Query cache never leaks across account switches.
+  - Synced `eventdesk_role` alongside `eventdesk_refresh` on failed rotated logout retries in `frontend/app/api/auth/logout/route.ts`.
+  - Preserved `?next=` destination safely across unauthenticated middleware redirects to `/login` (`frontend/middleware.ts` + `frontend/components/auth/login-form.tsx`).
+  - Regenerated `frontend/types/api.ts` directly from live FastAPI `http://localhost:8000/api/v1/openapi.json` via `npm run generate:api`, documented `NEXT_PUBLIC_WS_URL` in `frontend/.env.example`, created gitignored `frontend/.env.local`, and updated `frontend/README.md` & `REQUIREMENTS.md`.
+  - Added role-cookie assertions to `frontend/scripts/verify-auth-flow.mjs` and created full-stack live verifier `scripts/verify_fullstack_e2e.py`.
+- Live verification (against running FastAPI `uvicorn`, Celery solo worker, Next.js production server, Docker Postgres 16, Redis 7, and Mailpit):
+  - `cd frontend && npm run lint && npm run typecheck && npm run build` → **passed** (`0` errors/warnings).
+  - `cd frontend && npm run verify:auth` → **7/7 checks passed** (verifying `eventdesk_refresh` + `eventdesk_role` `HttpOnly`/`Secure`/`SameSite=Lax` flags, token rotation, reuse rejection, expired-access logout fallback, and post-logout rejection).
+  - `backend/.venv/bin/python scripts/verify_fullstack_e2e.py` → **11/11 checks passed** (health/readiness, Next.js SSR + anonymous `?next=` redirects, BFF auth, role middleware gates for attendee/organizer/admin, event draft/publish/search/detail via `/api/v1` proxy, booking + live `/ws/events/{id}` + live Celery → Redis → `/ws/notifications` push, reviews + replies, notifications mark-read, organizer `/events/mine` + `/events/stats` + `/events/{id}/bookings`, admin `/admin/users` + `/audit-logs`, and cancellation live WebSocket ticket release).
+
+
 
