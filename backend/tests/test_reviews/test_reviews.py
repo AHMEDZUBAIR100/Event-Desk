@@ -1,18 +1,24 @@
+import asyncio
 import uuid
 from datetime import UTC, datetime
 from typing import Any
 
 import pytest
+from fastapi import HTTPException
 from httpx import AsyncClient
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
+from app.core.config import settings
 from app.models.audit import AuditLog
 from app.models.booking import BookingStatus
 from app.models.event import EventStatus
 from app.models.review import Review
 from app.models.user import User
+from app.reviews import service as review_service
 from app.reviews.mentions import parse_mentions, resolve_mentioned_users
+from app.schemas.reviews import ReviewCreate
 
 # ---------------------------------------------------------------------------
 # Confirmed booking requirement
@@ -617,3 +623,83 @@ async def test_resolve_mentioned_users_and_review_mentions_field(
         exclude_user_id=attendee_user.id,
     )
     assert [u.id for u in resolved] == [second_attendee_user.id]
+
+
+@pytest.mark.asyncio
+async def test_draft_event_review_submission_returns_404(
+    client: AsyncClient,
+    attendee_user: User,
+    make_review_event: Any,
+    make_booking: Any,
+) -> None:
+    """Draft events cannot be reviewed even if a booking row exists."""
+    draft = await make_review_event(status=EventStatus.DRAFT)
+    await make_booking(user=attendee_user, event=draft, status=BookingStatus.CONFIRMED)
+
+    resp = await client.post(
+        f"/api/v1/events/{draft.id}/reviews",
+        headers=attendee_user.headers,  # type: ignore[attr-defined]
+        json={"rating": 5, "comment": "Draft review should fail"},
+    )
+    assert resp.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_concurrent_duplicate_reviews_allow_exactly_one(
+    db_session: AsyncSession,
+    attendee_user: User,
+    make_review_event: Any,
+    make_booking: Any,
+) -> None:
+    """5 simultaneous review submissions by the same user allow 1 success and 4 clean 409s."""
+    event = await make_review_event(title="Concurrent Review Race")
+    await make_booking(user=attendee_user, event=event, status=BookingStatus.CONFIRMED)
+    event_id = event.id
+    user_id = attendee_user.id
+
+    engine = create_async_engine(settings.ASYNC_DATABASE_URL, poolclass=NullPool)
+    session_factory = async_sessionmaker(
+        bind=engine,
+        expire_on_commit=False,
+        autoflush=False,
+    )
+    barrier = asyncio.Barrier(5)
+
+    async def attempt_review(idx: int) -> tuple[str, int]:
+        async with session_factory() as session:
+            await barrier.wait()
+            try:
+                await review_service.create_review(
+                    session,
+                    event_id=event_id,
+                    current_user=attendee_user,
+                    payload=ReviewCreate(rating=5, comment=f"Concurrent review #{idx}"),
+                )
+                return ("created", 201)
+            except HTTPException as exc:
+                return ("conflict", exc.status_code)
+
+    try:
+        results = await asyncio.gather(*(attempt_review(i) for i in range(5)))
+    finally:
+        await engine.dispose()
+
+    created = [r for r in results if r[0] == "created"]
+    conflicts = [r for r in results if r[0] == "conflict"]
+    assert len(created) == 1
+    assert len(conflicts) == 4
+    assert all(code == 409 for _, code in conflicts)
+
+    active_count = int(
+        (
+            await db_session.execute(
+                select(func.count(Review.id)).where(
+                    Review.event_id == event_id,
+                    Review.user_id == user_id,
+                    Review.parent_id.is_(None),
+                    Review.deleted_at.is_(None),
+                )
+            )
+        ).scalar_one()
+    )
+    assert active_count == 1
