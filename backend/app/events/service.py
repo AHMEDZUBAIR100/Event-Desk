@@ -1,3 +1,4 @@
+import logging
 import re
 import unicodedata
 import uuid
@@ -11,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.events import hooks
 from app.models.audit import AuditLog
 from app.models.category import Category
 from app.models.event import Event, EventStatus
@@ -23,6 +25,8 @@ from app.schemas.events import (
     SortOrder,
     TagCreate,
 )
+
+logger = logging.getLogger(__name__)
 
 #: Relations that every event response needs. ``selectinload`` is used instead
 #: of ``joinedload`` so row-locking queries never lock foreign-table rows.
@@ -90,6 +94,17 @@ def _audit(
             metadata_json=metadata or {},
         )
     )
+
+
+async def _dispatch_post_commit(coro_fn: Any, **kwargs: Any) -> None:
+    """Invoke a post-commit event hook without failing an already-committed write."""
+    try:
+        await coro_fn(**kwargs)
+    except Exception:
+        logger.exception(
+            "Post-commit event hook %s failed",
+            getattr(coro_fn, "__name__", coro_fn),
+        )
 
 
 async def _load_event_with_relations(
@@ -439,11 +454,8 @@ async def update_event(
     if target_status is not None and target_status != old_status:
         audit_metadata["old_status"] = old_status.value
         audit_metadata["new_status"] = target_status.value
-    action = (
-        "EVENT_CANCEL"
-        if target_status == EventStatus.CANCELLED and old_status != EventStatus.CANCELLED
-        else "EVENT_UPDATE"
-    )
+    was_cancelled = target_status == EventStatus.CANCELLED and old_status != EventStatus.CANCELLED
+    action = "EVENT_CANCEL" if was_cancelled else "EVENT_UPDATE"
     _audit(
         db,
         action=action,
@@ -454,7 +466,17 @@ async def update_event(
     )
 
     await db.commit()
-    return await _load_event_with_relations(db, event.id, populate_existing=True)
+    loaded = await _load_event_with_relations(db, event.id, populate_existing=True)
+
+    # ADR 003: trigger cancellation notifications strictly after commit.
+    if was_cancelled:
+        await _dispatch_post_commit(
+            hooks.on_event_cancelled,
+            event_id=loaded.id,
+            event_title=loaded.title,
+        )
+
+    return loaded
 
 
 async def soft_delete_event(db: AsyncSession, event: Event, actor_id: uuid.UUID) -> None:
