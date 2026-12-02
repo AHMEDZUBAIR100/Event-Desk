@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 
+import { NotificationBell } from "@/components/notifications/notification-bell";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import {
@@ -27,7 +28,10 @@ import { formatRole, getInitials } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 const publicNavigation = [{ href: "/events", label: "Browse events" }];
-const authedNavigation = [{ href: "/bookings", label: "My bookings" }];
+const authedNavigation = [
+  { href: "/bookings", label: "My bookings" },
+  { href: "/notifications", label: "Notifications" },
+];
 
 function Brand({ onClick }: { onClick?: () => void }) {
   return (
@@ -79,6 +83,9 @@ function UserMenu() {
         <DropdownMenuSeparator />
         <DropdownMenuItem asChild>
           <Link href="/bookings">My bookings</Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <Link href="/notifications">Notifications</Link>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => void logout()}>
@@ -147,6 +154,7 @@ export function SiteHeader() {
         </div>
 
         <div className="flex items-center gap-1 sm:gap-2">
+          <NotificationBell />
           <ThemeToggle />
           <div className="hidden md:block">
             <AuthActions />
