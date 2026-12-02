@@ -11,18 +11,20 @@ from app.db.session import get_db
 from app.events import service
 from app.events.dependencies import get_managed_event
 from app.models.category import Category
-from app.models.event import Event
+from app.models.event import Event, EventStatus
 from app.models.tag import Tag
 from app.models.user import User, UserRole
 from app.schemas.events import (
     CategoryCreate,
     CategoryRead,
+    DashboardStatsResponse,
     EventCreate,
     EventDetailRead,
     EventListResponse,
     EventRead,
     EventSortField,
     EventUpdate,
+    OrganizerEventListResponse,
     SortOrder,
     TagCreate,
     TagRead,
@@ -92,6 +94,57 @@ async def list_events(
         page=page,
         size=size,
     )
+
+
+@router.get(
+    "/events/mine",
+    response_model=OrganizerEventListResponse,
+    status_code=status.HTTP_200_OK,
+    summary="List managed events with sales numbers (organizer / admin)",
+)
+async def list_managed_events(
+    current_user: Annotated[User, Depends(require_managed_roles)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    page: Annotated[int, Query(ge=1, description="Page number (1-based)")] = 1,
+    size: Annotated[int, Query(ge=1, le=100, description="Page size")] = 20,
+    event_status: Annotated[
+        EventStatus | None,
+        Query(alias="status", description="Optional status filter"),
+    ] = None,
+    search: Annotated[
+        str | None,
+        Query(description="Case-insensitive title search"),
+    ] = None,
+) -> OrganizerEventListResponse:
+    """Return events managed by the organizer (or all events for admins) with sales totals."""
+    items, total = await service.list_managed_events(
+        db,
+        current_user=current_user,
+        page=page,
+        size=size,
+        status_filter=event_status,
+        search=search,
+    )
+    return OrganizerEventListResponse(
+        items=items,
+        total=total,
+        page=page,
+        size=size,
+    )
+
+
+@router.get(
+    "/events/stats",
+    response_model=DashboardStatsResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Get event sales & revenue analytics (organizer / admin)",
+)
+async def get_dashboard_stats(
+    current_user: Annotated[User, Depends(require_managed_roles)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> DashboardStatsResponse:
+    """Return aggregated ticket sales, revenue, popular events, and daily sales."""
+    return await service.get_dashboard_stats(db, current_user=current_user)
 
 
 @router.get(
