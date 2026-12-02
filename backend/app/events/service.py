@@ -14,14 +14,21 @@ from sqlalchemy.orm import selectinload
 
 from app.events import hooks
 from app.models.audit import AuditLog
+from app.models.booking import Booking, BookingStatus
 from app.models.category import Category
 from app.models.event import Event, EventStatus
 from app.models.tag import Tag
+from app.models.user import User, UserRole
 from app.schemas.events import (
     CategoryCreate,
+    DailySalesPoint,
+    DashboardStatsResponse,
     EventCreate,
+    EventRead,
+    EventSalesStat,
     EventSortField,
     EventUpdate,
+    OrganizerEventRead,
     SortOrder,
     TagCreate,
 )
@@ -306,6 +313,203 @@ async def get_event_detail(db: AsyncSession, event_id: uuid.UUID) -> Event:
             detail=f"Event with id '{event_id}' was not found.",
         )
     return event
+
+
+async def list_managed_events(
+    db: AsyncSession,
+    *,
+    current_user: User,
+    page: int = 1,
+    size: int = 20,
+    status_filter: EventStatus | None = None,
+    search: str | None = None,
+) -> tuple[list[OrganizerEventRead], int]:
+    """Return paginated managed events (all statuses except soft-deleted) with sales totals."""
+    conditions: list[Any] = [Event.deleted_at.is_(None)]
+    if current_user.role != UserRole.ADMIN:
+        conditions.append(Event.organizer_id == current_user.id)
+    if status_filter is not None:
+        conditions.append(Event.status == status_filter)
+    if search and search.strip():
+        conditions.append(Event.title.ilike(f"%{_escape_like(search.strip())}%", escape="\\"))
+
+    total = int(
+        (await db.execute(select(func.count()).select_from(Event).where(*conditions))).scalar_one()
+    )
+    if total == 0:
+        return [], 0
+
+    stmt = (
+        select(Event)
+        .where(*conditions)
+        .options(*_EVENT_LOAD_OPTIONS)
+        .order_by(Event.created_at.desc(), Event.id.desc())
+        .limit(size)
+        .offset((page - 1) * size)
+    )
+    events = list((await db.execute(stmt)).scalars().all())
+
+    event_ids = [ev.id for ev in events]
+    sales_stmt = (
+        select(
+            Booking.event_id,
+            func.coalesce(func.sum(Booking.quantity), 0),
+            func.coalesce(func.sum(Booking.total_price), Decimal("0.00")),
+            func.count(Booking.id),
+        )
+        .where(
+            Booking.event_id.in_(event_ids),
+            Booking.status == BookingStatus.CONFIRMED,
+            Booking.deleted_at.is_(None),
+        )
+        .group_by(Booking.event_id)
+    )
+    sales_by_event: dict[uuid.UUID, tuple[int, Decimal, int]] = {}
+    for ev_id, sold, rev, count in (await db.execute(sales_stmt)).all():
+        sales_by_event[ev_id] = (
+            int(sold or 0),
+            Decimal(rev or 0).quantize(Decimal("0.01")),
+            int(count or 0),
+        )
+
+    enriched: list[OrganizerEventRead] = []
+    for ev in events:
+        base = EventRead.model_validate(ev)
+        sold, rev, count = sales_by_event.get(ev.id, (0, Decimal("0.00"), 0))
+        enriched.append(
+            OrganizerEventRead(
+                **base.model_dump(),
+                tickets_sold=sold,
+                revenue=rev,
+                bookings_count=count,
+            )
+        )
+    return enriched, total
+
+
+async def get_dashboard_stats(
+    db: AsyncSession,
+    *,
+    current_user: User,
+) -> DashboardStatsResponse:
+    """Return aggregated ticket sales, revenue, and popularity stats for organizer or admin."""
+    event_conditions: list[Any] = [Event.deleted_at.is_(None)]
+    if current_user.role != UserRole.ADMIN:
+        event_conditions.append(Event.organizer_id == current_user.id)
+
+    event_counts_row = (
+        await db.execute(
+            select(
+                func.count(Event.id),
+                func.count(Event.id).filter(Event.status == EventStatus.PUBLISHED),
+            ).where(*event_conditions)
+        )
+    ).one()
+    total_events = int(event_counts_row[0] or 0)
+    published_events = int(event_counts_row[1] or 0)
+
+    if total_events == 0:
+        return DashboardStatsResponse(
+            total_events=0,
+            published_events=0,
+            total_tickets_sold=0,
+            total_revenue=Decimal("0.00"),
+            total_bookings=0,
+            revenue_by_event=[],
+            sales_over_time=[],
+        )
+
+    scoped_event_ids = select(Event.id).where(*event_conditions)
+    confirmed_booking_conditions = (
+        Booking.event_id.in_(scoped_event_ids),
+        Booking.status == BookingStatus.CONFIRMED,
+        Booking.deleted_at.is_(None),
+    )
+
+    totals_row = (
+        await db.execute(
+            select(
+                func.coalesce(func.sum(Booking.quantity), 0),
+                func.coalesce(func.sum(Booking.total_price), Decimal("0.00")),
+                func.count(Booking.id),
+            ).where(*confirmed_booking_conditions)
+        )
+    ).one()
+    total_tickets_sold = int(totals_row[0] or 0)
+    total_revenue = Decimal(totals_row[1] or 0).quantize(Decimal("0.01"))
+    total_bookings = int(totals_row[2] or 0)
+
+    sold_col = func.coalesce(func.sum(Booking.quantity), 0).label("tickets_sold")
+    rev_col = func.coalesce(func.sum(Booking.total_price), Decimal("0.00")).label("revenue")
+    bookings_col = func.count(Booking.id).label("bookings_count")
+
+    top_events_stmt = (
+        select(
+            Event.id,
+            Event.title,
+            Event.status,
+            Event.total_tickets,
+            Event.tickets_available,
+            sold_col,
+            rev_col,
+            bookings_col,
+        )
+        .outerjoin(
+            Booking,
+            (Booking.event_id == Event.id)
+            & (Booking.status == BookingStatus.CONFIRMED)
+            & (Booking.deleted_at.is_(None)),
+        )
+        .where(*event_conditions)
+        .group_by(Event.id)
+        .order_by(sold_col.desc(), rev_col.desc(), Event.title.asc())
+        .limit(8)
+    )
+    revenue_by_event = [
+        EventSalesStat(
+            event_id=row.id,
+            title=row.title,
+            status=row.status,
+            tickets_sold=int(row.tickets_sold or 0),
+            total_tickets=row.total_tickets,
+            tickets_available=row.tickets_available,
+            revenue=Decimal(row.revenue or 0).quantize(Decimal("0.01")),
+            bookings_count=int(row.bookings_count or 0),
+        )
+        for row in (await db.execute(top_events_stmt)).all()
+    ]
+
+    day_col = func.date(func.timezone("UTC", Booking.created_at)).label("sales_day")
+    daily_stmt = (
+        select(
+            day_col,
+            func.coalesce(func.sum(Booking.quantity), 0),
+            func.coalesce(func.sum(Booking.total_price), Decimal("0.00")),
+            func.count(Booking.id),
+        )
+        .where(*confirmed_booking_conditions)
+        .group_by(day_col)
+        .order_by(day_col.asc())
+    )
+    sales_over_time = [
+        DailySalesPoint(
+            date=row[0].isoformat() if hasattr(row[0], "isoformat") else str(row[0]),
+            tickets_sold=int(row[1] or 0),
+            revenue=Decimal(row[2] or 0).quantize(Decimal("0.01")),
+            bookings_count=int(row[3] or 0),
+        )
+        for row in (await db.execute(daily_stmt)).all()
+    ]
+
+    return DashboardStatsResponse(
+        total_events=total_events,
+        published_events=published_events,
+        total_tickets_sold=total_tickets_sold,
+        total_revenue=total_revenue,
+        total_bookings=total_bookings,
+        revenue_by_event=revenue_by_event,
+        sales_over_time=sales_over_time,
+    )
 
 
 async def get_event_with_lock(db: AsyncSession, event_id: uuid.UUID) -> Event:
