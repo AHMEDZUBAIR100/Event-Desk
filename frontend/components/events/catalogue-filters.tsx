@@ -68,6 +68,9 @@ type CatalogueFiltersProps = {
   filters: CatalogueFilters;
   categories: CategoryRead[];
   tags: TagRead[];
+  taxonomyLoading?: boolean;
+  taxonomyError?: boolean;
+  onRetryTaxonomy?: () => void;
   onChange: (patch: Partial<CatalogueFilters>) => void;
   onReset: () => void;
   activeCount: number;
@@ -77,6 +80,9 @@ export function CatalogueFilterBar({
   filters,
   categories,
   tags,
+  taxonomyLoading = false,
+  taxonomyError = false,
+  onRetryTaxonomy,
   onChange,
   onReset,
   activeCount,
@@ -111,10 +117,13 @@ export function CatalogueFilterBar({
         <div className="grid grid-cols-2 gap-3 md:flex">
           <Select
             value={filters.category}
+            disabled={taxonomyLoading}
             onValueChange={(value) => onChange({ category: value })}
           >
             <SelectTrigger className="md:w-[180px]" aria-label="Category">
-              <SelectValue placeholder="Category" />
+              <SelectValue
+                placeholder={taxonomyLoading ? "Loading…" : "Category"}
+              />
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All categories</SelectItem>
@@ -165,6 +174,26 @@ export function CatalogueFilterBar({
           ) : null}
         </Button>
       </div>
+
+      {taxonomyError ? (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs text-muted-foreground"
+        >
+          <span>Some category or tag filters could not be loaded.</span>
+          {onRetryTaxonomy ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-xs"
+              onClick={onRetryTaxonomy}
+            >
+              Retry
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
 
       {expanded ? (
         <div className="rounded-md border p-4">
@@ -220,8 +249,8 @@ export function CatalogueFilterBar({
           </div>
 
           {tags.length > 0 ? (
-            <div className="mt-5 border-t pt-4">
-              <p className="text-sm font-medium">Tags</p>
+            <fieldset className="mt-5 border-t pt-4">
+              <legend className="text-sm font-medium">Tags</legend>
               <div className="mt-3 flex max-h-32 flex-wrap gap-x-6 gap-y-3 overflow-y-auto">
                 {tags.map((tag) => (
                   <label
@@ -240,7 +269,7 @@ export function CatalogueFilterBar({
                   </label>
                 ))}
               </div>
-            </div>
+            </fieldset>
           ) : null}
 
           {activeCount > 0 ? (
