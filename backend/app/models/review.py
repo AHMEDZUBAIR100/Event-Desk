@@ -7,18 +7,19 @@ from sqlalchemy import (
     Index,
     Integer,
     Text,
+    text,
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.db.base_class import Base, TimestampMixin
+from app.db.base_class import Base, SoftDeleteMixin, TimestampMixin
 
 if TYPE_CHECKING:
     from app.models.event import Event
     from app.models.user import User
 
 
-class Review(Base, TimestampMixin):
+class Review(Base, TimestampMixin, SoftDeleteMixin):
     __tablename__ = "reviews"
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -41,9 +42,9 @@ class Review(Base, TimestampMixin):
         ForeignKey("reviews.id", ondelete="CASCADE"),
         nullable=True,
     )
-    rating: Mapped[int] = mapped_column(
+    rating: Mapped[int | None] = mapped_column(
         Integer,
-        nullable=False,
+        nullable=True,
     )
     comment: Mapped[str] = mapped_column(
         Text,
@@ -71,8 +72,16 @@ class Review(Base, TimestampMixin):
 
     __table_args__ = (
         CheckConstraint(
-            "rating >= 1 AND rating <= 5",
+            "(parent_id IS NULL AND rating IS NOT NULL AND rating >= 1 AND rating <= 5) "
+            "OR (parent_id IS NOT NULL AND rating IS NULL)",
             name="ck_reviews_rating_range",
+        ),
+        Index(
+            "uq_reviews_user_event_active",
+            "event_id",
+            "user_id",
+            unique=True,
+            postgresql_where=text("parent_id IS NULL AND deleted_at IS NULL"),
         ),
         Index(
             "ix_reviews_event_parent",
