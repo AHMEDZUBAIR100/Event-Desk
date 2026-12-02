@@ -95,17 +95,18 @@ erDiagram
         uuid id PK
         uuid user_id FK
         uuid event_id FK
-        uuid parent_id FK "nullable (threaded replies)"
-        integer rating "CHECK 1 to 5"
+        uuid parent_id FK "nullable (one-level replies)"
+        integer rating "nullable (1-5 for top-level, NULL for replies)"
         text comment
         timestamp created_at
         timestamp updated_at
+        timestamp deleted_at "nullable (soft-delete)"
     }
 
     Notification {
         uuid id PK
         uuid user_id FK
-        string type "ENUM: booking_confirmation, booking_cancellation, event_reminder, event_update, system"
+        string type "ENUM: booking_confirmed, event_cancelled, new_review, mention (+ legacy)"
         string title
         text body
         boolean is_read "default: false"
@@ -129,8 +130,9 @@ erDiagram
 ## Key Rules & Constraints
 
 1. **Soft Delete**:
-   - `User`, `Event`, and `Booking` models use `deleted_at`.
+   - `User`, `Event`, `Booking`, and `Review` models use `deleted_at`.
    - The unique index on `User.email` is partial (`WHERE deleted_at IS NULL`), allowing reuse of emails if an account is soft-deleted.
+   - The unique index on `Review(event_id, user_id)` is partial (`WHERE parent_id IS NULL AND deleted_at IS NULL`), enforcing one active top-level review per user per event while permitting re-review after soft delete.
 2. **Concurrency Invariants**:
    - `Event.tickets_available`: `CHECK (tickets_available >= 0 AND tickets_available <= total_tickets)`.
    - `Event.total_tickets`: `CHECK (total_tickets >= 0)`.
@@ -140,11 +142,11 @@ erDiagram
      SELECT * FROM events WHERE id = :event_id FOR UPDATE;
      ```
 3. **Data Integrity & Ratings**:
-   - `Review.rating`: `CHECK (rating >= 1 AND rating <= 5)`.
+   - `Review.rating`: `CHECK ((parent_id IS NULL AND rating IS NOT NULL AND rating >= 1 AND rating <= 5) OR (parent_id IS NOT NULL AND rating IS NULL))`.
    - `Booking.quantity`: `CHECK (quantity > 0)`.
    - `Booking.total_price`: `CHECK (total_price >= 0)`.
 4. **Audit Trail**:
-   - Critical domain events (create/update/cancel/delete event, create/cancel booking, role alteration) insert records into `audit_logs` **in the same database transaction** as the audited change. The domain change and its audit row commit or roll back atomically.
+   - Critical domain events (create/update/cancel/delete event, create/cancel booking, create/reply/update/delete review, role alteration) insert records into `audit_logs` **in the same database transaction** as the audited change. The domain change and its audit row commit or roll back atomically.
    - External side effects (notifications, email, Celery jobs, WebSocket broadcasts) must run only **after** the transaction commits successfully (ADR 003).
 5. **Common Indexes**:
    - `uq_users_active_email` on `users(email) WHERE deleted_at IS NULL`
@@ -156,6 +158,7 @@ erDiagram
    - `ix_bookings_user_active` on `bookings(user_id, created_at DESC) WHERE deleted_at IS NULL`
    - `ix_bookings_event_status` on `bookings(event_id, status) WHERE deleted_at IS NULL`
    - `ix_reviews_event_parent` on `reviews(event_id, parent_id, created_at DESC)`
+   - `uq_reviews_user_event_active` on `reviews(event_id, user_id) WHERE parent_id IS NULL AND deleted_at IS NULL`
    - `ix_notifications_user_unread` on `notifications(user_id, is_read, created_at DESC)`
    - `ix_audit_logs_entity` on `audit_logs(entity_type, entity_id)`
    - `ix_audit_logs_actor_created` on `audit_logs(actor_id, created_at DESC)`
