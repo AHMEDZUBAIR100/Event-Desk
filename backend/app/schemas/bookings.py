@@ -58,3 +58,38 @@ class BookingListResponse(BaseModel):
     total: int
     page: int
     size: int
+
+
+class BookingUserSummary(BaseModel):
+    """Compact attendee representation embedded in organizer event-booking lists."""
+
+    id: uuid.UUID
+    full_name: str
+    email: str
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class EventBookingRead(BaseModel):
+    """Booking record with attendee details for organizer/admin event management."""
+
+    id: uuid.UUID
+    user_id: uuid.UUID
+    event_id: uuid.UUID
+    quantity: int
+    total_price: Decimal
+    status: BookingStatus
+    user: BookingUserSummary
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class EventBookingListResponse(BaseModel):
+    """Paginated list of bookings for a specific managed event."""
+
+    items: list[EventBookingRead]
+    total: int
+    page: int
+    size: int
