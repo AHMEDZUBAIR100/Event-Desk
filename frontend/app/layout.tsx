@@ -37,8 +37,16 @@ export default function RootLayout({
       <body className={`${inter.variable} font-sans`}>
         <Providers>
           <div className="flex min-h-dvh flex-col">
+            <a
+              href="#main-content"
+              className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-foreground focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-background"
+            >
+              Skip to main content
+            </a>
             <SiteHeader />
-            <main className="flex-1">{children}</main>
+            <main id="main-content" className="flex-1">
+              {children}
+            </main>
             <SiteFooter />
           </div>
         </Providers>
