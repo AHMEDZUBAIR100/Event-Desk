@@ -1,5 +1,6 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import {
   createContext,
   useCallback,
@@ -35,6 +36,7 @@ type AuthContextValue = {
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const queryClient = useQueryClient();
   const [user, setUser] = useState<UserRead | null>(null);
   const [accessToken, setAccessTokenState] = useState<string | null>(null);
   const [status, setStatus] = useState<AuthStatus>("loading");
@@ -85,6 +87,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setStatus("authenticated");
       } else {
         clearAccessToken();
+        queryClient.clear();
         setAccessTokenState(null);
         setUser(null);
         setStatus("anonymous");
@@ -94,14 +97,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener(SESSION_UPDATED_EVENT, handleSessionUpdate);
     return () =>
       window.removeEventListener(SESSION_UPDATED_EVENT, handleSessionUpdate);
-  }, []);
+  }, [queryClient]);
 
-  const login = useCallback((auth: AuthSession) => {
-    setAccessToken(auth.access_token, auth.expires_in);
-    setAccessTokenState(auth.access_token);
-    setUser(auth.user);
-    setStatus("authenticated");
-  }, []);
+  const login = useCallback(
+    (auth: AuthSession) => {
+      queryClient.clear();
+      setAccessToken(auth.access_token, auth.expires_in);
+      setAccessTokenState(auth.access_token);
+      setUser(auth.user);
+      setStatus("authenticated");
+    },
+    [queryClient],
+  );
 
   const logout = useCallback(async () => {
     try {
@@ -118,13 +125,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     clearAccessToken();
+    queryClient.clear();
     setAccessTokenState(null);
     setUser(null);
     setStatus("anonymous");
     window.dispatchEvent(
       new CustomEvent(SESSION_UPDATED_EVENT, { detail: null }),
     );
-  }, []);
+  }, [queryClient]);
 
   const value = useMemo(
     () => ({ user, accessToken, status, login, logout }),
