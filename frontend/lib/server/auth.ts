@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import type { UserRead } from "@/lib/api/types";
 
 export const REFRESH_COOKIE = "eventdesk_refresh";
+export const ROLE_COOKIE = "eventdesk_role";
 
 const REFRESH_COOKIE_MAX_AGE = 7 * 24 * 60 * 60;
 const API_SERVER_URL = (
@@ -43,9 +44,30 @@ export function setRefreshCookie(
   });
 }
 
+export function setRoleCookie(response: NextResponse, role: string): void {
+  response.cookies.set({
+    name: ROLE_COOKIE,
+    value: role,
+    httpOnly: true,
+    secure: secureCookiesEnabled(),
+    sameSite: "lax",
+    path: "/",
+    maxAge: REFRESH_COOKIE_MAX_AGE,
+  });
+}
+
 export function clearRefreshCookie(response: NextResponse): void {
   response.cookies.set({
     name: REFRESH_COOKIE,
+    value: "",
+    httpOnly: true,
+    secure: secureCookiesEnabled(),
+    sameSite: "lax",
+    path: "/",
+    maxAge: 0,
+  });
+  response.cookies.set({
+    name: ROLE_COOKIE,
     value: "",
     httpOnly: true,
     secure: secureCookiesEnabled(),
@@ -124,6 +146,7 @@ export function sessionResponse(auth: BackendAuthResponse): NextResponse {
   });
 
   setRefreshCookie(response, auth.refresh_token);
+  setRoleCookie(response, auth.user.role);
   return response;
 }
 
