@@ -30,6 +30,21 @@ from app.schemas.events import (
     TagRef,
 )
 from app.schemas.health import HealthResponse, ReadinessResponse
+from app.schemas.notifications import (
+    MarkAllReadResponse,
+    NotificationListResponse,
+    NotificationRead,
+    UnreadCountResponse,
+)
+from app.schemas.reviews import (
+    ReviewAuthorRef,
+    ReviewCreate,
+    ReviewListResponse,
+    ReviewRead,
+    ReviewReplyCreate,
+    ReviewReplyRead,
+    ReviewUpdate,
+)
 from app.schemas.users import AdminUserUpdate, UserRead, UserUpdateMe, UserUpdatePassword
 
 __all__ = [
@@ -52,15 +67,26 @@ __all__ = [
     "HealthResponse",
     "LoginRequest",
     "LogoutRequest",
+    "MarkAllReadResponse",
+    "NotificationListResponse",
+    "NotificationRead",
     "OrganizerRef",
     "ReadinessResponse",
     "RefreshRequest",
     "RegisterRequest",
+    "ReviewAuthorRef",
+    "ReviewCreate",
+    "ReviewListResponse",
+    "ReviewRead",
+    "ReviewReplyCreate",
+    "ReviewReplyRead",
+    "ReviewUpdate",
     "SortOrder",
     "TagCreate",
     "TagRead",
     "TagRef",
     "TokenPair",
+    "UnreadCountResponse",
     "UserRead",
     "UserUpdateMe",
     "UserUpdatePassword",
