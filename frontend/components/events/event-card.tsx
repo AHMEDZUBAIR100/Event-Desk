@@ -16,7 +16,7 @@ export function EventCard({ event }: { event: EventRead }) {
     <article
       className={cn(
         "group relative flex h-full flex-col rounded-lg border bg-card p-5 transition-colors",
-        "hover:border-foreground/30 focus-within:border-foreground/30",
+        "hover:border-foreground/30 focus-within:border-foreground/40 focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 focus-within:ring-offset-background",
       )}
     >
       <div className="flex items-center justify-between gap-3">
@@ -29,7 +29,7 @@ export function EventCard({ event }: { event: EventRead }) {
       <h3 className="mt-4 text-[17px] font-medium leading-snug tracking-tight">
         <Link
           href={`/events/${event.id}`}
-          className="after:absolute after:inset-0 focus:outline-none"
+          className="after:absolute after:inset-0 focus:outline-none focus-visible:ring-0 focus-visible:ring-offset-0"
         >
           {event.title}
         </Link>
