@@ -4,14 +4,22 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.dependencies import get_current_active_user
+from app.auth.dependencies import get_current_active_user, require_role
 from app.bookings import service
 from app.db.session import get_db
 from app.models.booking import Booking, BookingStatus
-from app.models.user import User
-from app.schemas.bookings import BookingCreate, BookingListResponse, BookingRead
+from app.models.user import User, UserRole
+from app.schemas.bookings import (
+    BookingCreate,
+    BookingListResponse,
+    BookingRead,
+    EventBookingListResponse,
+    EventBookingRead,
+)
 
 router = APIRouter(tags=["Bookings"])
+
+require_managed_roles = require_role(UserRole.ADMIN, UserRole.ORGANIZER)
 
 
 @router.post(
@@ -32,6 +40,40 @@ async def create_booking(
         event_id=event_id,
         current_user=current_user,
         payload=payload,
+    )
+
+
+@router.get(
+    "/events/{event_id}/bookings",
+    response_model=EventBookingListResponse,
+    status_code=status.HTTP_200_OK,
+    summary="List bookings for a managed event (organizer / admin)",
+)
+async def list_event_bookings(
+    event_id: uuid.UUID,
+    current_user: Annotated[User, Depends(require_managed_roles)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    page: Annotated[int, Query(ge=1, description="Page number (1-based)")] = 1,
+    size: Annotated[int, Query(ge=1, le=100, description="Page size")] = 20,
+    booking_status: Annotated[
+        BookingStatus | None,
+        Query(alias="status", description="Optional status filter"),
+    ] = None,
+) -> EventBookingListResponse:
+    """Return paginated bookings for an event (event organizer or admin only)."""
+    items, total = await service.list_event_bookings(
+        db,
+        event_id=event_id,
+        current_user=current_user,
+        page=page,
+        size=size,
+        booking_status=booking_status,
+    )
+    return EventBookingListResponse(
+        items=[EventBookingRead.model_validate(item) for item in items],
+        total=total,
+        page=page,
+        size=size,
     )
 
 
