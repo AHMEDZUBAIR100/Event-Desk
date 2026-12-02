@@ -26,6 +26,7 @@ type AuthStatus = "loading" | "authenticated" | "anonymous";
 
 type AuthContextValue = {
   user: UserRead | null;
+  accessToken: string | null;
   status: AuthStatus;
   login: (auth: AuthSession) => void;
   logout: () => Promise<void>;
@@ -35,6 +36,7 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserRead | null>(null);
+  const [accessToken, setAccessTokenState] = useState<string | null>(null);
   const [status, setStatus] = useState<AuthStatus>("loading");
 
   useEffect(() => {
@@ -48,11 +50,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         if (!session) {
           setUser(null);
+          setAccessTokenState(null);
           setStatus("anonymous");
           return;
         }
 
         setAccessToken(session.access_token, session.expires_in);
+        setAccessTokenState(session.access_token);
         setUser(session.user);
         setStatus("authenticated");
       })
@@ -62,6 +66,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
 
         setUser(null);
+        setAccessTokenState(null);
         setStatus("anonymous");
       });
 
@@ -75,10 +80,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const detail = (event as CustomEvent<UserRead | null>).detail;
 
       if (detail) {
+        setAccessTokenState(getAccessToken());
         setUser(detail);
         setStatus("authenticated");
       } else {
         clearAccessToken();
+        setAccessTokenState(null);
         setUser(null);
         setStatus("anonymous");
       }
@@ -91,6 +98,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const login = useCallback((auth: AuthSession) => {
     setAccessToken(auth.access_token, auth.expires_in);
+    setAccessTokenState(auth.access_token);
     setUser(auth.user);
     setStatus("authenticated");
   }, []);
@@ -110,6 +118,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     clearAccessToken();
+    setAccessTokenState(null);
     setUser(null);
     setStatus("anonymous");
     window.dispatchEvent(
@@ -118,8 +127,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ user, status, login, logout }),
-    [user, status, login, logout],
+    () => ({ user, accessToken, status, login, logout }),
+    [user, accessToken, status, login, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
