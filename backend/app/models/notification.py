@@ -22,10 +22,14 @@ if TYPE_CHECKING:
 
 
 class NotificationType(str, enum.Enum):
+    BOOKING_CONFIRMED = "booking_confirmed"
     BOOKING_CONFIRMATION = "booking_confirmation"
     BOOKING_CANCELLATION = "booking_cancellation"
+    EVENT_CANCELLED = "event_cancelled"
     EVENT_REMINDER = "event_reminder"
     EVENT_UPDATE = "event_update"
+    NEW_REVIEW = "new_review"
+    MENTION = "mention"
     SYSTEM = "system"
 
 
