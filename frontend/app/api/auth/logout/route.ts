@@ -7,6 +7,7 @@ import {
   getBearerToken,
   getRefreshToken,
   setRefreshCookie,
+  setRoleCookie,
   type BackendAuthResponse,
 } from "@/lib/server/auth";
 
@@ -18,14 +19,15 @@ function loggedOutResponse(): NextResponse {
 
 function unavailableResponse(
   detail = "Logout could not be completed. Please try again.",
-  rotatedRefreshToken?: string,
+  rotated?: BackendAuthResponse,
 ): NextResponse {
   const response = NextResponse.json({ detail }, { status: 503 });
 
   // Keep the session retryable. If rotation already happened, store the rotated
-  // token so a later logout attempt can revoke it.
-  if (rotatedRefreshToken) {
-    setRefreshCookie(response, rotatedRefreshToken);
+  // token and role so a later logout attempt can revoke it.
+  if (rotated) {
+    setRefreshCookie(response, rotated.refresh_token);
+    setRoleCookie(response, rotated.user.role);
   }
 
   return response;
@@ -45,7 +47,7 @@ async function revokeRotatedToken(
   } catch {
     // The rotated token is valid but could not be revoked. Preserve it so the
     // client can retry instead of assuming the session ended.
-    return unavailableResponse(undefined, rotated.refresh_token);
+    return unavailableResponse(undefined, rotated);
   }
 
   if (logoutResponse.ok) {
@@ -57,6 +59,7 @@ async function revokeRotatedToken(
   const status = logoutResponse.status === 401 ? 502 : undefined;
   const failed = await forwardBackendError(logoutResponse, status);
   setRefreshCookie(failed, rotated.refresh_token);
+  setRoleCookie(failed, rotated.user.role);
   return failed;
 }
 
