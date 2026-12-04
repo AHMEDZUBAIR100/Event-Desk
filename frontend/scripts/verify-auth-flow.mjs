@@ -159,8 +159,25 @@ async function readJson(response) {
   return text ? JSON.parse(text) : null;
 }
 
-async function frontend(path, { method = "POST", cookie, accessToken, body } = {}) {
-  const headers = new Headers({ Accept: "application/json" });
+async function frontend(
+  path,
+  {
+    method = "POST",
+    cookie,
+    accessToken,
+    body,
+    extraHeaders,
+    omitRequestedWith = false,
+  } = {},
+) {
+  const headers = new Headers({
+    Accept: "application/json",
+    Origin: FRONTEND_URL,
+  });
+
+  if (!omitRequestedWith) {
+    headers.set("X-Requested-With", "EventDesk");
+  }
 
   if (cookie) {
     headers.set("Cookie", `${REFRESH_COOKIE}=${encodeURIComponent(cookie)}`);
@@ -174,10 +191,25 @@ async function frontend(path, { method = "POST", cookie, accessToken, body } = {
     headers.set("Content-Type", "application/json");
   }
 
+  if (extraHeaders) {
+    for (const [key, value] of Object.entries(extraHeaders)) {
+      if (value === null) {
+        headers.delete(key);
+      } else {
+        headers.set(key, value);
+      }
+    }
+  }
+
   const response = await fetch(`${FRONTEND_URL}${path}`, {
     method,
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body:
+      body === undefined
+        ? undefined
+        : typeof body === "string"
+          ? body
+          : JSON.stringify(body),
     redirect: "manual",
   });
 
@@ -261,7 +293,12 @@ async function createTestUser(email) {
   return password;
 }
 
-function assertCookieFlags(cookie, label, name = REFRESH_COOKIE) {
+function assertCookieFlags(
+  cookie,
+  label,
+  name = REFRESH_COOKIE,
+  expectedPath = name === REFRESH_COOKIE ? "/api/auth" : "/",
+) {
   assert(cookie, `${label}: the BFF did not set ${name}.`);
   assert(cookie.value, `${label}: ${name} cookie is empty.`);
   assert(cookie.httpOnly, `${label}: ${name} cookie is missing HttpOnly.`);
@@ -269,7 +306,10 @@ function assertCookieFlags(cookie, label, name = REFRESH_COOKIE) {
     cookie.sameSite === "lax",
     `${label}: ${name} cookie SameSite is ${cookie.sameSite ?? "missing"}, expected lax.`,
   );
-  assert(cookie.path === "/", `${label}: ${name} cookie Path is not /.`);
+  assert(
+    cookie.path === expectedPath,
+    `${label}: ${name} cookie Path is ${cookie.path ?? "missing"}, expected ${expectedPath}.`,
+  );
   if (EXPECT_SECURE_COOKIE) {
     assert(cookie.secure, `${label}: ${name} cookie is missing Secure.`);
   }
@@ -329,6 +369,34 @@ async function main() {
 
     const password = await createTestUser(email);
 
+    await check("CSRF guard rejects missing X-Requested-With, cross-origin, and non-JSON login", async () => {
+      const missingHeader = await frontend("/api/auth/login", {
+        body: { email, password },
+        omitRequestedWith: true,
+      });
+      assert(
+        missingHeader.response.status === 403,
+        `Expected 403 without X-Requested-With, got ${missingHeader.response.status}.`,
+      );
+
+      const badOrigin = await frontend("/api/auth/session", {
+        extraHeaders: { Origin: "https://evil.example" },
+      });
+      assert(
+        badOrigin.response.status === 403,
+        `Expected 403 on mismatched Origin, got ${badOrigin.response.status}.`,
+      );
+
+      const nonJson = await frontend("/api/auth/login", {
+        body: "email=test&password=test",
+        extraHeaders: { "Content-Type": "text/plain" },
+      });
+      assert(
+        nonJson.response.status === 415,
+        `Expected 415 on non-JSON Content-Type, got ${nonJson.response.status}.`,
+      );
+    });
+
     let loginCookie;
     let loginUser;
 
@@ -351,7 +419,7 @@ async function main() {
 
     let sessionCookie;
 
-    await check("session restore rotates the cookie and invalidates the previous token", async () => {
+    await check("session restore rotates the cookie", async () => {
       const { response, data } = await frontend("/api/auth/session", {
         cookie: loginCookie.value,
       });
@@ -368,16 +436,11 @@ async function main() {
         sessionCookie.value !== loginCookie.value,
         "Session restore did not rotate the refresh token.",
       );
-      assert(
-        (await backendRefresh(loginCookie.value)) === 401,
-        "The pre-rotation refresh token is still usable after session restore.",
-      );
     });
 
     let rotatedCookie;
-    let rotatedAccessToken;
 
-    await check("refresh rotates again and rejects the previous token", async () => {
+    await check("refresh rotates again", async () => {
       const { response, data } = await frontend("/api/auth/refresh", {
         cookie: sessionCookie.value,
       });
@@ -388,30 +451,47 @@ async function main() {
       );
       assertNoRefreshToken(data, "Refresh");
       rotatedCookie = findRefreshCookie(response);
-      rotatedAccessToken = data.access_token;
       assertCookieFlags(rotatedCookie, "Refresh");
       assertRoleCookie(response, data.user.role, "Refresh");
       assert(
         rotatedCookie.value !== sessionCookie.value,
         "Refresh did not rotate the refresh token.",
       );
-      assert(
-        (await backendRefresh(sessionCookie.value)) === 401,
-        "The previous refresh token is still usable after rotation.",
-      );
     });
 
-    await check("a revoked refresh token cannot be reused", async () => {
+    await check("reusing an old refresh token is rejected and revokes active tokens", async () => {
       assert(
         (await backendRefresh(loginCookie.value)) === 401,
         "The original refresh token is still usable after two rotations.",
       );
+      assert(
+        (await backendRefresh(sessionCookie.value)) === 401,
+        "The previous refresh token is still usable after rotation.",
+      );
+      assert(
+        (await backendRefresh(rotatedCookie.value)) === 401,
+        "Replay detection did not revoke the active rotated token.",
+      );
+      assert(
+        activeRefreshTokenCount(email) === 0,
+        "Replay detection left active refresh-token rows in the database.",
+      );
     });
 
     await check("logout with a valid access token revokes the refresh token", async () => {
+      const freshLogin = await frontend("/api/auth/login", {
+        body: { email, password },
+      });
+      assert(
+        freshLogin.response.status === 200,
+        `Pre-logout login failed with status ${freshLogin.response.status}.`,
+      );
+      const freshCookie = findRefreshCookie(freshLogin.response);
+      const freshAccessToken = freshLogin.data.access_token;
+
       const { response } = await frontend("/api/auth/logout", {
-        cookie: rotatedCookie.value,
-        accessToken: rotatedAccessToken,
+        cookie: freshCookie.value,
+        accessToken: freshAccessToken,
       });
 
       assert(response.status === 204, `Logout failed with status ${response.status}.`);
@@ -424,7 +504,7 @@ async function main() {
       );
 
       assert(
-        (await backendRefresh(rotatedCookie.value)) === 401,
+        (await backendRefresh(freshCookie.value)) === 401,
         "Logout left the refresh token usable server-side.",
       );
       assert(
