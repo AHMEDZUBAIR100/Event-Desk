@@ -149,6 +149,7 @@ async def list_event_reviews(
     event_id: uuid.UUID,
     page: int = 1,
     size: int = 20,
+    current_user: User | None = None,
 ) -> ReviewListResponse:
     """Return paginated top-level reviews for a non-draft, non-deleted event."""
     event = (
@@ -165,6 +166,37 @@ async def list_event_reviews(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Event with id '{event_id}' was not found.",
         )
+
+    viewer_has_reviewed = False
+    viewer_can_review = False
+    if current_user is not None:
+        existing_review_id = (
+            await db.execute(
+                select(Review.id)
+                .where(
+                    Review.event_id == event_id,
+                    Review.user_id == current_user.id,
+                    Review.parent_id.is_(None),
+                    Review.deleted_at.is_(None),
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        viewer_has_reviewed = existing_review_id is not None
+        if not viewer_has_reviewed:
+            confirmed_booking_id = (
+                await db.execute(
+                    select(Booking.id)
+                    .where(
+                        Booking.event_id == event_id,
+                        Booking.user_id == current_user.id,
+                        Booking.status == BookingStatus.CONFIRMED,
+                        Booking.deleted_at.is_(None),
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            viewer_can_review = confirmed_booking_id is not None
 
     base_conditions = (
         Review.event_id == event_id,
@@ -188,6 +220,8 @@ async def list_event_reviews(
             page=page,
             size=size,
             average_rating=None,
+            viewer_can_review=viewer_can_review,
+            viewer_has_reviewed=viewer_has_reviewed,
         )
 
     offset = (page - 1) * size
@@ -208,6 +242,8 @@ async def list_event_reviews(
         page=page,
         size=size,
         average_rating=average_rating,
+        viewer_can_review=viewer_can_review,
+        viewer_has_reviewed=viewer_has_reviewed,
     )
 
 
@@ -334,6 +370,7 @@ async def create_review(
         db,
         mentions,
         exclude_user_id=current_user.id,
+        event_id=event_id,
     )
     mentioned_user_ids = [user.id for user in mentioned_users]
 
@@ -401,6 +438,7 @@ async def create_reply(
         db,
         mentions,
         exclude_user_id=current_user.id,
+        event_id=event.id,
     )
     mentioned_user_ids = [user.id for user in mentioned_users]
 
@@ -465,6 +503,7 @@ async def update_review(
         db,
         old_mentions,
         exclude_user_id=current_user.id,
+        event_id=review.event_id,
     )
     old_mentioned_user_ids = {user.id for user in old_mentioned_users}
 
@@ -480,6 +519,7 @@ async def update_review(
         db,
         new_mentions,
         exclude_user_id=current_user.id,
+        event_id=review.event_id,
     )
     newly_mentioned_user_ids = [
         user.id for user in new_mentioned_users if user.id not in old_mentioned_user_ids

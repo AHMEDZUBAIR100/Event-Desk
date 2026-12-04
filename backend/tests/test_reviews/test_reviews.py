@@ -703,3 +703,107 @@ async def test_concurrent_duplicate_reviews_allow_exactly_one(
         ).scalar_one()
     )
     assert active_count == 1
+
+
+def test_parse_mentions_caps_at_ten() -> None:
+    """parse_mentions returns at most 10 unique mention tokens."""
+    comment = " ".join(f"@user{i}" for i in range(15))
+    mentions = parse_mentions(comment)
+    assert len(mentions) == 10
+    assert mentions == [f"user{i}" for i in range(10)]
+
+
+@pytest.mark.asyncio
+async def test_soft_deleted_event_blocks_review_edit_and_delete(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    attendee_user: User,
+    make_review_event: Any,
+    make_booking: Any,
+) -> None:
+    """Reviews belonging to a soft-deleted event return 404 on PATCH and DELETE."""
+    event = await make_review_event()
+    await make_booking(user=attendee_user, event=event, status=BookingStatus.CONFIRMED)
+    created = await client.post(
+        f"/api/v1/events/{event.id}/reviews",
+        headers=attendee_user.headers,  # type: ignore[attr-defined]
+        json={"rating": 4, "comment": "Great event"},
+    )
+    assert created.status_code == 201
+    review_id = created.json()["id"]
+
+    event.deleted_at = datetime.now(UTC)
+    await db_session.commit()
+
+    patch_resp = await client.patch(
+        f"/api/v1/reviews/{review_id}",
+        headers=attendee_user.headers,  # type: ignore[attr-defined]
+        json={"comment": "Edited after event delete"},
+    )
+    assert patch_resp.status_code == 404
+
+    del_resp = await client.delete(
+        f"/api/v1/reviews/{review_id}",
+        headers=attendee_user.headers,  # type: ignore[attr-defined]
+    )
+    assert del_resp.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_list_reviews_exposes_viewer_eligibility_across_pages(
+    client: AsyncClient,
+    attendee_user: User,
+    second_attendee_user: User,
+    organizer_user: User,
+    make_review_event: Any,
+    make_booking: Any,
+) -> None:
+    """GET /events/{id}/reviews returns viewer_can_review and viewer_has_reviewed accurately."""
+    event = await make_review_event(status=EventStatus.PUBLISHED)
+    await make_booking(user=attendee_user, event=event, status=BookingStatus.CONFIRMED)
+
+    # Anonymous viewer -> both False
+    anon = await client.get(f"/api/v1/events/{event.id}/reviews")
+    assert anon.status_code == 200
+    assert anon.json()["viewer_can_review"] is False
+    assert anon.json()["viewer_has_reviewed"] is False
+
+    # User without booking -> both False
+    no_booking = await client.get(
+        f"/api/v1/events/{event.id}/reviews",
+        headers=second_attendee_user.headers,  # type: ignore[attr-defined]
+    )
+    assert no_booking.status_code == 200
+    assert no_booking.json()["viewer_can_review"] is False
+    assert no_booking.json()["viewer_has_reviewed"] is False
+
+    # Confirmed attendee before reviewing -> can_review=True, has_reviewed=False
+    can_review = await client.get(
+        f"/api/v1/events/{event.id}/reviews",
+        headers=attendee_user.headers,  # type: ignore[attr-defined]
+    )
+    assert can_review.status_code == 200
+    assert can_review.json()["viewer_can_review"] is True
+    assert can_review.json()["viewer_has_reviewed"] is False
+
+    # After reviewing (and another review pushes it off page 1), flags stay accurate on page 1
+    await client.post(
+        f"/api/v1/events/{event.id}/reviews",
+        headers=attendee_user.headers,  # type: ignore[attr-defined]
+        json={"rating": 5, "comment": "First review"},
+    )
+    await make_booking(user=second_attendee_user, event=event, status=BookingStatus.CONFIRMED)
+    await client.post(
+        f"/api/v1/events/{event.id}/reviews",
+        headers=second_attendee_user.headers,  # type: ignore[attr-defined]
+        json={"rating": 4, "comment": "Newer review"},
+    )
+
+    page1_for_first = await client.get(
+        f"/api/v1/events/{event.id}/reviews?page=1&size=1",
+        headers=attendee_user.headers,  # type: ignore[attr-defined]
+    )
+    assert page1_for_first.status_code == 200
+    assert page1_for_first.json()["items"][0]["user_id"] == str(second_attendee_user.id)
+    assert page1_for_first.json()["viewer_can_review"] is False
+    assert page1_for_first.json()["viewer_has_reviewed"] is True

@@ -1,10 +1,16 @@
 import re
 import uuid
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.booking import Booking
+from app.models.event import Event
+from app.models.review import Review
 from app.models.user import User
+
+MAX_MENTIONS_PER_COMMENT = 10
+MAX_RESOLVED_MENTIONS = 10
 
 #: Matches @email@domain.tld or @handle not preceded by an identifier/email character.
 _MENTION_RE = re.compile(
@@ -16,7 +22,7 @@ _MENTION_RE = re.compile(
 
 
 def parse_mentions(comment: str) -> list[str]:
-    """Extract normalized, deduplicated ``@mention`` tokens from a comment.
+    """Extract up to ``MAX_MENTIONS_PER_COMMENT`` normalized, deduplicated ``@mention`` tokens.
 
     Plain email addresses without a leading ``@`` (e.g. ``info@example.com``) are
     ignored because the character before ``@`` is part of the local-part.
@@ -29,6 +35,8 @@ def parse_mentions(comment: str) -> list[str]:
             continue
         seen.add(token)
         mentions.append(token)
+        if len(mentions) >= MAX_MENTIONS_PER_COMMENT:
+            break
     return mentions
 
 
@@ -37,13 +45,15 @@ async def resolve_mentioned_users(
     tokens: list[str],
     *,
     exclude_user_id: uuid.UUID | None = None,
+    event_id: uuid.UUID | None = None,
 ) -> list[User]:
-    """Resolve parsed ``@mention`` tokens to active, non-deleted users."""
-    if not tokens:
+    """Resolve parsed ``@mention`` tokens to active, non-deleted users (capped)."""
+    capped_tokens = tokens[:MAX_MENTIONS_PER_COMMENT]
+    if not capped_tokens:
         return []
 
-    email_tokens = [token for token in tokens if "@" in token]
-    handle_tokens = [token for token in tokens if "@" not in token]
+    email_tokens = [token for token in capped_tokens if "@" in token]
+    handle_tokens = [token for token in capped_tokens if "@" not in token]
 
     match_clauses = []
     if email_tokens:
@@ -58,6 +68,27 @@ async def resolve_mentioned_users(
             ]
         )
 
+    priority_clauses = []
+    if email_tokens:
+        priority_clauses.append((func.lower(User.email).in_(email_tokens), 0))
+    if event_id is not None:
+        event_user_cond = or_(
+            User.id.in_(select(Event.organizer_id).where(Event.id == event_id)),
+            User.id.in_(
+                select(Booking.user_id).where(
+                    Booking.event_id == event_id,
+                    Booking.deleted_at.is_(None),
+                )
+            ),
+            User.id.in_(
+                select(Review.user_id).where(
+                    Review.event_id == event_id,
+                    Review.deleted_at.is_(None),
+                )
+            ),
+        )
+        priority_clauses.append((event_user_cond, 1))
+
     stmt = select(User).where(
         User.deleted_at.is_(None),
         User.is_active.is_(True),
@@ -66,8 +97,14 @@ async def resolve_mentioned_users(
     if exclude_user_id is not None:
         stmt = stmt.where(User.id != exclude_user_id)
 
+    if priority_clauses:
+        stmt = stmt.order_by(case(*priority_clauses, else_=2), User.id.asc())
+    else:
+        stmt = stmt.order_by(User.id.asc())
+
+    stmt = stmt.limit(MAX_RESOLVED_MENTIONS)
+
     users = list((await db.execute(stmt)).scalars().all())
-    # Deduplicate by id in deterministic order
     unique_users: list[User] = []
     seen_ids: set[uuid.UUID] = set()
     for user in users:

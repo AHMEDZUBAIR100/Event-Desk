@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.dependencies import get_current_active_user
+from app.auth.dependencies import get_current_active_user, get_optional_current_user
 from app.db.session import get_db
 from app.models.event import Event
 from app.models.review import Review
@@ -31,6 +31,7 @@ router = APIRouter(tags=["Reviews"])
 async def list_event_reviews(
     event_id: uuid.UUID,
     db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User | None, Depends(get_optional_current_user)] = None,
     page: Annotated[int, Query(ge=1, description="Page number (1-based)")] = 1,
     size: Annotated[int, Query(ge=1, le=100, description="Page size")] = 20,
 ) -> ReviewListResponse:
@@ -40,6 +41,7 @@ async def list_event_reviews(
         event_id=event_id,
         page=page,
         size=size,
+        current_user=current_user,
     )
 
 

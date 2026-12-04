@@ -130,3 +130,5 @@ class ReviewListResponse(BaseModel):
     page: int
     size: int
     average_rating: float | None = None
+    viewer_can_review: bool = False
+    viewer_has_reviewed: bool = False

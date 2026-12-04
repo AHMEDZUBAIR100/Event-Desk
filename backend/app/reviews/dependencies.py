@@ -31,7 +31,7 @@ async def get_managed_review(
         )
     )
     review = (await db.execute(stmt)).scalar_one_or_none()
-    if review is None:
+    if review is None or review.event is None or review.event.deleted_at is not None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Review with id '{review_id}' was not found.",
