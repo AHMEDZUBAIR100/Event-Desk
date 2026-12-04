@@ -1,3 +1,4 @@
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated
@@ -14,21 +15,26 @@ from app.audit.router import router as audit_router
 from app.auth.router import router as auth_router
 from app.bookings.router import router as bookings_router
 from app.core.config import settings
+from app.core.redis import close_redis, get_redis
 from app.db.session import engine, get_db
 from app.events.router import router as events_router
 from app.notifications.router import router as notifications_router
+from app.realtime.manager import manager as realtime_manager
 from app.realtime.router import router as realtime_router
 from app.reviews.router import router as reviews_router
 from app.schemas.health import HealthResponse, ReadinessResponse
 from app.users.router import router as users_router
 
+logger = logging.getLogger(__name__)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Lifespan context manager for application startup and shutdown."""
-    # Startup: verification or resource warm-up if needed
+    get_redis()
     yield
-    # Shutdown: dispose database connection pool cleanly
+    await realtime_manager.shutdown()
+    await close_redis()
     await engine.dispose()
 
 
@@ -93,16 +99,26 @@ async def readiness_check(
     # Check Database connection
     try:
         await db.execute(text("SELECT 1"))
-    except SQLAlchemyError as e:
-        db_status = f"unhealthy: {e!s}"
+    except (SQLAlchemyError, OSError, TimeoutError) as exc:
+        logger.warning("Readiness database probe failed: %s", exc)
+        db_status = "unhealthy"
 
     # Check Redis connection
+    redis_client: aioredis.Redis | None = None
     try:
-        redis_client = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
+        redis_client = aioredis.from_url(
+            settings.REDIS_URL,
+            decode_responses=True,
+            socket_connect_timeout=2,
+            socket_timeout=2,
+        )
         await redis_client.ping()
-        await redis_client.aclose()
-    except (aioredis.RedisError, OSError) as e:
-        redis_status = f"unhealthy: {e!s}"
+    except (aioredis.RedisError, OSError, TimeoutError) as exc:
+        logger.warning("Readiness Redis probe failed: %s", exc)
+        redis_status = "unhealthy"
+    finally:
+        if redis_client is not None:
+            await redis_client.aclose()
 
     is_ready = db_status == "ok" and redis_status == "ok"
     content = {

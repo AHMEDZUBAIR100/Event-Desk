@@ -7,8 +7,23 @@ import redis
 import redis.asyncio as aioredis
 
 from app.core.config import settings
+from app.core.redis import get_redis
 
 logger = logging.getLogger(__name__)
+
+_sync_redis_client: redis.Redis | None = None
+
+
+def _get_sync_redis() -> redis.Redis:
+    global _sync_redis_client
+    if _sync_redis_client is None:
+        _sync_redis_client = redis.Redis.from_url(
+            settings.REDIS_URL,
+            decode_responses=True,
+            socket_connect_timeout=2,
+            socket_timeout=2,
+        )
+    return _sync_redis_client
 
 
 def event_channel(event_id: uuid.UUID | str) -> str:
@@ -34,18 +49,11 @@ async def publish_event_availability(
             "tickets_available": tickets_available,
         }
     )
-    client = aioredis.from_url(
-        settings.REDIS_URL,
-        decode_responses=True,
-        socket_connect_timeout=2,
-        socket_timeout=2,
-    )
     try:
+        client = get_redis()
         await client.publish(event_channel(event_id), payload)
     except (aioredis.RedisError, OSError) as exc:
         logger.warning("Failed to publish event availability for %s: %s", event_id, exc)
-    finally:
-        await client.aclose()
 
 
 async def publish_user_notification(
@@ -55,18 +63,11 @@ async def publish_user_notification(
 ) -> None:
     """Publish a live notification payload to a user's Redis pub/sub channel."""
     serialized = json.dumps(payload)
-    client = aioredis.from_url(
-        settings.REDIS_URL,
-        decode_responses=True,
-        socket_connect_timeout=2,
-        socket_timeout=2,
-    )
     try:
+        client = get_redis()
         await client.publish(notifications_channel(user_id), serialized)
     except (aioredis.RedisError, OSError) as exc:
         logger.warning("Failed to publish live notification for %s: %s", user_id, exc)
-    finally:
-        await client.aclose()
 
 
 def publish_user_notification_sync(
@@ -76,15 +77,8 @@ def publish_user_notification_sync(
 ) -> None:
     """Synchronous Redis pub/sub notification publisher for Celery tasks."""
     serialized = json.dumps(payload)
-    client = redis.Redis.from_url(
-        settings.REDIS_URL,
-        decode_responses=True,
-        socket_connect_timeout=2,
-        socket_timeout=2,
-    )
     try:
+        client = _get_sync_redis()
         client.publish(notifications_channel(user_id), serialized)
     except (redis.RedisError, OSError) as exc:
         logger.warning("Failed to publish live notification (sync) for %s: %s", user_id, exc)
-    finally:
-        client.close()
