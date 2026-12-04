@@ -204,6 +204,10 @@ async def run() -> None:
             ):
                 login_resp = await client.post(
                     f"{FRONTEND_URL}/api/auth/login",
+                    headers={
+                        "X-Requested-With": "EventDesk",
+                        "Origin": FRONTEND_URL,
+                    },
                     json={"email": email, "password": PASSWORD},
                 )
                 assert login_resp.status_code == 200, f"BFF login {key} failed: {login_resp.status_code} {login_resp.text}"
@@ -283,14 +287,17 @@ async def run() -> None:
             assert detail_ev.status_code == 200 and detail_ev.json()["tickets_available"] == 10
             ok("event draft creation, publish, catalogue search, and detail via /api/v1 proxy")
 
-            # 6. Connect live WebSockets (/ws/events/{id} and /ws/notifications?token=...)
+            # 6. Connect live WebSockets (/ws/events/{id} and /ws/notifications with first-message auth)
             event_ws_url = f"{WS_URL}/ws/events/{event_id}"
-            notif_ws_url = f"{WS_URL}/ws/notifications?token={sessions['attendee']['token']}"
+            notif_ws_url = f"{WS_URL}/ws/notifications"
 
             async with (
                 websockets.connect(event_ws_url) as event_ws,
                 websockets.connect(notif_ws_url) as notif_ws,
             ):
+                await notif_ws.send(
+                    json.dumps({"type": "auth", "token": sessions["attendee"]["token"]})
+                )
                 # 7. Attendee books 2 tickets -> triggers live event WS + Celery notification -> notification WS
                 book_resp = await client.post(
                     f"{FRONTEND_URL}/api/v1/events/{event_id}/bookings",
@@ -343,6 +350,14 @@ async def run() -> None:
                     json={"comment": "Thanks for attending!"},
                 )
                 assert reply_resp.status_code == 201, f"Reply failed: {reply_resp.status_code} {reply_resp.text}"
+
+                reply_notif = await wait_for_ws_event(
+                    notif_ws,
+                    lambda m: m.get("type") == "new_review",
+                    timeout=10.0,
+                    description="new_review reply notification on /ws/notifications",
+                )
+                assert reply_notif["type"] == "new_review"
 
                 rev_list = await client.get(f"{FRONTEND_URL}/api/v1/events/{event_id}/reviews")
                 assert rev_list.status_code == 200
