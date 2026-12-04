@@ -91,7 +91,7 @@ Request:
 | :--- | :--- | :--- | :--- |
 | `GET` | `/users/me` | Authenticated | Returns current authenticated user profile (`id`, `email`, `full_name`, `role`, `is_active`, `created_at`, `updated_at`, `deleted_at`). |
 | `PATCH` | `/users/me` | Authenticated | Update display name (`full_name`) and/or change password (`old_password` + `new_password`, 10–128 chars with upper, lower, digit, and symbol). Rejects empty updates, partial password pairs, wrong current password, or identical new password. |
-| `GET` | `/admin/users` | Admin | List users with pagination (`limit`, `offset`) and `include_deleted` flag (defaults to false, excluding soft-deleted records). |
+| `GET` | `/admin/users` | Admin | List users with paginated envelope `{ items, total, limit, offset }` (`limit`, `offset`, `include_deleted` defaulting to false). |
 | `PATCH` | `/admin/users/{id}` | Admin | Update user `role`, toggle `is_active`, or soft-delete/restore (`deleted_at`, `is_deleted`). Deactivation or soft-delete automatically revokes all active refresh tokens. Records audit trail. |
 
 ---
@@ -103,7 +103,7 @@ Request:
 | `GET` | `/events` | None | Public catalogue of published, non-deleted events with filters, sorting, and pagination. |
 | `GET` | `/events/mine` | Organizer / Admin | Paginated list of managed events (all statuses, excluding soft-deleted) with `tickets_sold`, `revenue`, and `bookings_count`. Organizers see only their own events; admins see all. |
 | `GET` | `/events/stats` | Organizer / Admin | Aggregated ticket sales, revenue, `revenue_by_event`, and `sales_over_time` analytics scoped to the organizer (or platform-wide for admins). |
-| `GET` | `/events/{id}` | None | Get a published, non-deleted event with category, tags, organizer summary, and live availability. |
+| `GET` | `/events/{id}` | None | Get a non-draft, non-deleted event (`published`, `completed`, or `cancelled`) with category, tags, organizer summary, and live availability. |
 | `POST` | `/events` | Organizer / Admin | Create an event. `tickets_available` is initialized to `total_tickets`. |
 | `PATCH` | `/events/{id}` | Organizer (Owner) / Admin | Partial update and status transitions. Organizers may only modify their own events. |
 | `DELETE` | `/events/{id}` | Organizer (Owner) / Admin | Soft-delete an event (`deleted_at` is set; the row is retained). |
@@ -144,8 +144,8 @@ Response `200`:
 
 ### 3.2 `GET /events/{id}`
 
-- Returns `200` `EventDetailRead` (same shape as `EventRead` until the Day 4 reviews summary).
-- Returns `404` when the event is missing, soft-deleted, or not `published`.
+- Returns `200` `EventDetailRead` (same shape as `EventRead`) for `published`, `completed`, and `cancelled` non-deleted events.
+- Returns `404` when the event is missing, soft-deleted, or `draft`.
 
 ### 3.3 `POST /events`
 
@@ -166,7 +166,7 @@ Request:
 ```
 
 - `title`: 1–255 chars; `description`: ≥ 1 char; `venue`: 1–255 chars.
-- `price`: decimal ≥ 0 (`NUMERIC(10,2)`); `total_tickets`: integer ≥ 0.
+- `price`: decimal `0–99,999,999.99` (`NUMERIC(10,2)`); `total_tickets`: integer `0–1,000,000`.
 - `status`: `draft` (default) or `published` on creation; other values → `422`.
 - `category_id`, when provided, must reference an existing category; every `tag_ids` entry must reference an existing tag; otherwise `422`.
 - `organizer_id` is taken from the authenticated user.
@@ -210,7 +210,8 @@ Invalid transitions return `409`. A PATCH containing only the event's current st
 ### 3.6 `DELETE /events/{id}`
 
 - Sets `deleted_at`; the row is never hard-deleted and disappears from the catalogue and detail endpoints.
-- Responses: `204`; `401` unauthenticated; `403` non-owner organizer/attendee; `404` missing or already deleted.
+- Rejects deletion with `409` if the event still has active (`confirmed` or `pending`, non-deleted) bookings.
+- Responses: `204`; `401` unauthenticated; `403` non-owner organizer/attendee; `404` missing or already deleted; `409` event has active bookings.
 
 ### 3.7 Event response shape (`EventRead`)
 
@@ -277,7 +278,7 @@ Request (`BookingCreate`):
 }
 ```
 
-- `quantity`: integer `>= 1`.
+- `quantity`: integer `1–10,000`.
 - Acquires `SELECT ... FOR UPDATE` on the target `events` row (`deleted_at IS NULL`) inside a single PostgreSQL transaction.
 - Rules:
   - Missing or soft-deleted event → `404`.
@@ -321,8 +322,9 @@ Query parameters:
 - Cancels a booking owned by the caller (or any booking if caller is `admin`).
 - Acquires row locks in strict global order (`Event` `FOR UPDATE` → `Booking` `FOR UPDATE`) to prevent deadlocks under concurrent bookings and cancellations.
 - **Idempotent**: cancelling an already-`cancelled` booking returns `200` `BookingRead` without releasing tickets a second time, writing a duplicate audit row, or firing post-commit hooks.
+- Non-admin callers receive `409 Conflict` if the event is not `published` or has already started (`starts_at <= now(UTC)`). Soft-deleted events return `404`.
 - When transitioning from active (`confirmed`/`pending`) to `cancelled`, restores `events.tickets_available += booking.quantity` and writes `BOOKING_CANCEL` to `audit_logs` in the same transaction; post-commit hooks run only after commit.
-- Responses: `200` `BookingRead`, `401`, `403`, `404`.
+- Responses: `200` `BookingRead`, `401`, `403`, `404`, `409`.
 
 ### 4.5 Booking response shape (`BookingRead`)
 
@@ -362,7 +364,7 @@ Query parameters:
 
 | Method | Endpoint | Auth Required | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/events/{id}/reviews` | None | Paginated top-level reviews (`page`, `size`) with one-level `replies`, parsed `@mentions`, and `average_rating`. Returns `404` for missing, soft-deleted, or `draft` events. |
+| `GET` | `/events/{id}/reviews` | Optional Auth | Paginated top-level reviews (`page`, `size`) with one-level `replies`, parsed `@mentions`, `average_rating`, `viewer_can_review`, and `viewer_has_reviewed`. Returns `404` for missing, soft-deleted, or `draft` events. |
 | `POST` | `/events/{id}/reviews` | Authenticated | Create a top-level review (confirmed non-deleted booking required; `rating` 1–5; one active review per user per event) or a one-level reply when `parent_id` is supplied (event organizer or `admin` only; `rating` must be omitted). |
 | `POST` | `/reviews/{id}/replies` | Organizer (Event Owner) / Admin | Create a one-level reply to a top-level review. Replying to a reply returns `400`. |
 | `PATCH` | `/reviews/{id}` | Author / Admin | Edit `rating` and/or `comment` on own review/reply (or any for `admin`). Rejects `rating` on replies (`422`). Dispatches `mention` notifications for newly added `@mentions` after commit. |
@@ -385,8 +387,8 @@ Query parameters:
 | `PATCH` | `/notifications/read-all` | Authenticated | Mark all unread notifications for the current user as read; returns `{"updated_count": <int>}`. |
 | `PATCH` | `/notifications/{id}/read` | Owner | Mark a single notification as read (`403` for other users, `404` if missing). |
 | `PATCH` | `/notifications/{id}/unread` | Owner | Mark a single notification as unread (`403` for other users, `404` if missing). |
-| `WS` | `/ws/events/{id}` | None | Broadcasts `{"type": "tickets_available", "event_id": "<uuid>", "tickets_available": <int>}` via Redis pub/sub whenever a booking, booking cancellation, or event capacity change commits. Rejects missing/deleted events with `1008`. |
-| `WS` | `/ws/notifications?token=<jwt>` | Authenticated (Query JWT) | Validates active non-deleted user from `?token=<access_token>` (rejects with `1008` otherwise) and streams live `NotificationRead` JSON payloads via Redis pub/sub (`eventdesk:notifications:{user_id}`). |
+| `WS` | `/ws/events/{id}` | None | Broadcasts `{"type": "tickets_available", "event_id": "<uuid>", "tickets_available": <int>}` via Redis pub/sub whenever a booking, booking cancellation, or event capacity change commits. Validates `Origin` when present and rejects missing/draft/deleted events with `1008`. |
+| `WS` | `/ws/notifications` | Authenticated (First-message JWT) | Validates `Origin` when present, accepts connection, and requires `{"type": "auth", "token": "<access_token>"}` as the first message within 5 seconds (rejecting invalid/expired/deactivated users or expired sessions with `1008`). Streams live `NotificationRead` JSON payloads via Redis pub/sub (`eventdesk:notifications:{user_id}`). |
 
 ---
 
