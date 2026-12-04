@@ -21,13 +21,13 @@ export function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
-  if (!request.cookies.has("eventdesk_refresh")) {
+  const role = request.cookies.get("eventdesk_role")?.value;
+
+  if (!role) {
     const loginUrl = new URL("/login", request.url);
     loginUrl.searchParams.set("next", `${pathname}${request.nextUrl.search}`);
     return NextResponse.redirect(loginUrl);
   }
-
-  const role = request.cookies.get("eventdesk_role")?.value;
 
   if (
     matchesPrefix(pathname, "/dashboard") &&

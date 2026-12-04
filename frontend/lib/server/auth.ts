@@ -39,7 +39,7 @@ export function setRefreshCookie(
     httpOnly: true,
     secure: secureCookiesEnabled(),
     sameSite: "lax",
-    path: "/",
+    path: "/api/auth",
     maxAge: REFRESH_COOKIE_MAX_AGE,
   });
 }
@@ -63,7 +63,7 @@ export function clearRefreshCookie(response: NextResponse): void {
     httpOnly: true,
     secure: secureCookiesEnabled(),
     sameSite: "lax",
-    path: "/",
+    path: "/api/auth",
     maxAge: 0,
   });
   response.cookies.set({
@@ -75,6 +75,91 @@ export function clearRefreshCookie(response: NextResponse): void {
     path: "/",
     maxAge: 0,
   });
+}
+
+export function assertSameOriginCsrf(
+  request: NextRequest,
+  options: { requireJson?: boolean } = {},
+): NextResponse | null {
+  if (request.headers.get("x-requested-with") !== "EventDesk") {
+    return NextResponse.json(
+      { detail: "Missing or invalid X-Requested-With header." },
+      { status: 403 },
+    );
+  }
+
+  const secFetchSite = request.headers.get("sec-fetch-site");
+  if (
+    secFetchSite &&
+    secFetchSite !== "same-origin" &&
+    secFetchSite !== "none"
+  ) {
+    return NextResponse.json(
+      { detail: "Cross-origin authentication requests are not allowed." },
+      { status: 403 },
+    );
+  }
+
+  const forwardedHost = request.headers
+    .get("x-forwarded-host")
+    ?.split(",")[0]
+    ?.trim();
+  const host =
+    forwardedHost || request.headers.get("host") || request.nextUrl.host;
+  const forwardedProto = request.headers
+    .get("x-forwarded-proto")
+    ?.split(",")[0]
+    ?.trim();
+  const protocol =
+    forwardedProto || request.nextUrl.protocol.replace(/:$/, "") || "http";
+  const expectedOrigin = `${protocol}://${host}`;
+
+  const originHeader = request.headers.get("origin");
+  const refererHeader = request.headers.get("referer");
+
+  if (originHeader) {
+    try {
+      const parsedOrigin = new URL(originHeader);
+      if (parsedOrigin.origin !== expectedOrigin) {
+        return NextResponse.json(
+          { detail: "Origin mismatch." },
+          { status: 403 },
+        );
+      }
+    } catch {
+      return NextResponse.json(
+        { detail: "Invalid Origin header." },
+        { status: 403 },
+      );
+    }
+  } else if (refererHeader) {
+    try {
+      const parsedReferer = new URL(refererHeader);
+      if (parsedReferer.origin !== expectedOrigin) {
+        return NextResponse.json(
+          { detail: "Referer mismatch." },
+          { status: 403 },
+        );
+      }
+    } catch {
+      return NextResponse.json(
+        { detail: "Invalid Referer header." },
+        { status: 403 },
+      );
+    }
+  }
+
+  if (options.requireJson) {
+    const contentType = request.headers.get("content-type") ?? "";
+    if (!contentType.toLowerCase().startsWith("application/json")) {
+      return NextResponse.json(
+        { detail: "Content-Type must be application/json." },
+        { status: 415 },
+      );
+    }
+  }
+
+  return null;
 }
 
 export function getRefreshToken(request: NextRequest): string | null {

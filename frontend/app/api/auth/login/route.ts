@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 import {
+  assertSameOriginCsrf,
   backendAuthFetch,
   forwardBackendError,
   sessionResponse,
@@ -13,6 +14,11 @@ type LoginBody = {
 };
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
+  const csrfError = assertSameOriginCsrf(request, { requireJson: true });
+  if (csrfError) {
+    return csrfError;
+  }
+
   let body: LoginBody | null;
 
   try {

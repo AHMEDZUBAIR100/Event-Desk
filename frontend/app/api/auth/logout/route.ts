@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 import {
+  assertSameOriginCsrf,
   backendAuthFetch,
   clearRefreshCookie,
   forwardBackendError,
@@ -64,6 +65,11 @@ async function revokeRotatedToken(
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
+  const csrfError = assertSameOriginCsrf(request);
+  if (csrfError) {
+    return csrfError;
+  }
+
   const refreshToken = getRefreshToken(request);
 
   if (!refreshToken) {
