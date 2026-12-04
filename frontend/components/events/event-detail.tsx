@@ -207,7 +207,7 @@ export function EventDetail() {
     event.status === "published" && !soldOut && !hasStarted;
   const unitPrice = Number(event.price);
   const totalAmount = Number.isFinite(unitPrice)
-    ? formatPrice((unitPrice * quantity).toFixed(2))
+    ? formatPrice(((Math.round(unitPrice * 100) * quantity) / 100).toFixed(2))
     : formatPrice(event.price);
 
   function updateQuantity(next: number) {
@@ -238,6 +238,11 @@ export function EventDetail() {
       <div className="mt-6 grid gap-10 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-16">
         <article>
           <div className="flex flex-wrap items-center gap-2">
+            {event.status === "cancelled" ? (
+              <Badge variant="default">Cancelled</Badge>
+            ) : event.status === "completed" ? (
+              <Badge variant="secondary">Completed</Badge>
+            ) : null}
             {event.category ? (
               <Badge>{event.category.name}</Badge>
             ) : (
@@ -328,11 +333,15 @@ export function EventDetail() {
               )}
             </p>
             <p className="mt-1 text-xs text-muted-foreground">
-              {hasStarted
-                ? "This event has already started."
-                : soldOut
-                  ? "This event has no tickets remaining."
-                  : `${formatPrice(event.price)} per ticket`}
+              {event.status === "cancelled"
+                ? "This event has been cancelled."
+                : event.status === "completed"
+                  ? "This event has completed."
+                  : hasStarted
+                    ? "This event has already started."
+                    : soldOut
+                      ? "This event has no tickets remaining."
+                      : `${formatPrice(event.price)} per ticket`}
             </p>
 
             <Separator className="my-5" />
@@ -367,16 +376,24 @@ export function EventDetail() {
             {!isBookable ? (
               <div className="space-y-3">
                 <Button type="button" className="w-full" disabled>
-                  {hasStarted
-                    ? "Event has started"
-                    : soldOut
-                      ? "Sold out"
-                      : "Unavailable"}
+                  {event.status === "cancelled"
+                    ? "Event cancelled"
+                    : event.status === "completed"
+                      ? "Event completed"
+                      : hasStarted
+                        ? "Event has started"
+                        : soldOut
+                          ? "Sold out"
+                          : "Unavailable"}
                 </Button>
                 <p className="text-xs leading-relaxed text-muted-foreground">
-                  {hasStarted
-                    ? "Booking closes once an event begins."
-                    : "Explore other upcoming events in the catalogue."}
+                  {event.status === "cancelled"
+                    ? "This event was cancelled by the organizer and is not accepting bookings."
+                    : event.status === "completed"
+                      ? "This event has already concluded. You can still read or leave reviews below."
+                      : hasStarted
+                        ? "Booking closes once an event begins."
+                        : "Explore other upcoming events in the catalogue."}
                 </p>
               </div>
             ) : authStatus === "loading" ? (
@@ -384,7 +401,11 @@ export function EventDetail() {
             ) : !user ? (
               <div className="space-y-3">
                 <Button asChild className="w-full">
-                  <Link href="/login">Sign in to book tickets</Link>
+                  <Link
+                    href={`/login?next=${encodeURIComponent(`/events/${event.id}`)}`}
+                  >
+                    Sign in to book tickets
+                  </Link>
                 </Button>
                 <p className="text-xs leading-relaxed text-muted-foreground">
                   Sign in or{" "}
