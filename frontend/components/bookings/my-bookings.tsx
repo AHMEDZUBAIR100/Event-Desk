@@ -241,6 +241,11 @@ export function MyBookings() {
         <ul className="mt-6 space-y-4">
           {items.map((booking) => {
             const isCancelled = booking.status === "cancelled";
+            const startsAtMs = new Date(booking.event.starts_at).getTime();
+            const hasStarted =
+              !Number.isNaN(startsAtMs) && startsAtMs <= Date.now();
+            const isEventPublished = booking.event.status === "published";
+            const canCancel = !isCancelled && isEventPublished && !hasStarted;
 
             return (
               <li
@@ -299,17 +304,35 @@ export function MyBookings() {
                     </div>
 
                     {!isCancelled ? (
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => {
-                          setCancelError(null);
-                          setBookingToCancel(booking);
-                        }}
-                      >
-                        Cancel booking
-                      </Button>
+                      canCancel ? (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => {
+                            setCancelError(null);
+                            setBookingToCancel(booking);
+                          }}
+                        >
+                          Cancel booking
+                        </Button>
+                      ) : (
+                        <div className="flex flex-col items-end gap-1">
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            disabled
+                          >
+                            Cancel booking
+                          </Button>
+                          <p className="text-[11px] text-muted-foreground">
+                            {!isEventPublished
+                              ? "Event is not published."
+                              : "Cannot cancel after event start."}
+                          </p>
+                        </div>
+                      )
                     ) : null}
                   </div>
                 </div>
