@@ -28,9 +28,11 @@ async def test_admin_list_users_rbac_matrix(
     # Admin succeeds
     resp_admin = await client.get("/api/v1/admin/users", headers=admin_user.headers)  # type: ignore[attr-defined]
     assert resp_admin.status_code == 200
-    users = resp_admin.json()
-    assert isinstance(users, list)
-    assert len(users) >= 3
+    payload = resp_admin.json()
+    assert set(payload.keys()) == {"items", "total", "limit", "offset"}
+    assert isinstance(payload["items"], list)
+    assert payload["total"] >= 3
+    assert len(payload["items"]) >= 3
 
     # Organizer fails (403)
     resp_org = await client.get("/api/v1/admin/users", headers=organizer_user.headers)  # type: ignore[attr-defined]
@@ -75,7 +77,7 @@ async def test_admin_list_users_soft_delete_filter(
             headers=admin_user.headers,  # type: ignore[attr-defined]
         )
         assert resp_default.status_code == 200
-        user_ids_default = [u["id"] for u in resp_default.json()]
+        user_ids_default = [u["id"] for u in resp_default.json()["items"]]
         assert str(soft_deleted_user.id) not in user_ids_default
 
         # Query with include_deleted=True MUST contain soft-deleted user
@@ -84,7 +86,7 @@ async def test_admin_list_users_soft_delete_filter(
             headers=admin_user.headers,  # type: ignore[attr-defined]
         )
         assert resp_with_deleted.status_code == 200
-        items = resp_with_deleted.json()
+        items = resp_with_deleted.json()["items"]
         matching = [u for u in items if u["id"] == str(soft_deleted_user.id)]
         assert len(matching) == 1
         assert matching[0]["deleted_at"] is not None
@@ -106,15 +108,19 @@ async def test_admin_list_users_pagination(
         headers=admin_user.headers,  # type: ignore[attr-defined]
     )
     assert resp_page_1.status_code == 200
-    assert len(resp_page_1.json()) == 1
+    body_1 = resp_page_1.json()
+    assert len(body_1["items"]) == 1
+    assert body_1["limit"] == 1
+    assert body_1["offset"] == 0
+    assert body_1["total"] >= 3
 
     resp_page_2 = await client.get(
         "/api/v1/admin/users?limit=1&offset=1",
         headers=admin_user.headers,  # type: ignore[attr-defined]
     )
     assert resp_page_2.status_code == 200
-    page_1_ids = [u["id"] for u in resp_page_1.json()]
-    page_2_ids = [u["id"] for u in resp_page_2.json()]
+    page_1_ids = [u["id"] for u in body_1["items"]]
+    page_2_ids = [u["id"] for u in resp_page_2.json()["items"]]
     assert page_1_ids != page_2_ids
 
     # Invalid bounds are rejected by validation.
@@ -238,3 +244,85 @@ async def test_admin_patch_nonexistent_user(
         json={"is_active": False},
     )
     assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_admin_patch_self_lockout_and_empty_payload_rejected(
+    client: AsyncClient,
+    admin_user: User,
+) -> None:
+    """Admins cannot send empty updates or deactivate, soft-delete, or demote themselves."""
+    empty_resp = await client.patch(
+        f"/api/v1/admin/users/{admin_user.id}",
+        headers=admin_user.headers,  # type: ignore[attr-defined]
+        json={},
+    )
+    assert empty_resp.status_code == 422
+
+    for forbidden_payload in (
+        {"is_active": False},
+        {"is_deleted": True},
+        {"deleted_at": datetime.now(UTC).isoformat()},
+        {"role": UserRole.ATTENDEE.value},
+    ):
+        resp = await client.patch(
+            f"/api/v1/admin/users/{admin_user.id}",
+            headers=admin_user.headers,  # type: ignore[attr-defined]
+            json=forbidden_payload,
+        )
+        assert resp.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_admin_patch_deleted_at_null_restores_and_conflicts_on_duplicate_email(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    admin_user: User,
+    attendee_user: User,
+) -> None:
+    """Explicit deleted_at: null restores a soft-deleted user, or returns 409 if email is taken."""
+    # Soft-delete attendee_user first
+    del_resp = await client.patch(
+        f"/api/v1/admin/users/{attendee_user.id}",
+        headers=admin_user.headers,  # type: ignore[attr-defined]
+        json={"is_deleted": True},
+    )
+    assert del_resp.status_code == 200
+    assert del_resp.json()["deleted_at"] is not None
+
+    # Restore via explicit deleted_at: null
+    restore_resp = await client.patch(
+        f"/api/v1/admin/users/{attendee_user.id}",
+        headers=admin_user.headers,  # type: ignore[attr-defined]
+        json={"deleted_at": None},
+    )
+    assert restore_resp.status_code == 200
+    assert restore_resp.json()["deleted_at"] is None
+
+    # Soft-delete again, then register a new active user with the same email
+    del_again = await client.patch(
+        f"/api/v1/admin/users/{attendee_user.id}",
+        headers=admin_user.headers,  # type: ignore[attr-defined]
+        json={"is_deleted": True},
+    )
+    assert del_again.status_code == 200
+
+    replacement = User(
+        email=attendee_user.email,
+        hashed_password="hash",
+        full_name="Replacement User",
+        role=UserRole.ATTENDEE,
+    )
+    db_session.add(replacement)
+    await db_session.commit()
+
+    try:
+        conflict_resp = await client.patch(
+            f"/api/v1/admin/users/{attendee_user.id}",
+            headers=admin_user.headers,  # type: ignore[attr-defined]
+            json={"deleted_at": None},
+        )
+        assert conflict_resp.status_code == 409
+    finally:
+        await db_session.delete(replacement)
+        await db_session.commit()

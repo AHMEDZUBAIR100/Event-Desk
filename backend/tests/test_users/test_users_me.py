@@ -2,10 +2,13 @@ from datetime import timedelta
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.token_service import create_refresh_token
 from app.core.security import create_access_token, verify_password
-from app.models.user import User
+from app.models.audit import AuditLog
+from app.models.user import RefreshToken, User
 
 
 @pytest.mark.asyncio
@@ -268,3 +271,70 @@ async def test_patch_users_me_deactivated_fails(
         json=payload,
     )
     assert response.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_patch_users_me_password_change_revokes_refresh_tokens_and_audits(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    attendee_user: User,
+) -> None:
+    """Changing password revokes all active refresh tokens and writes USER_PASSWORD_CHANGE audit."""
+    _, refresh_row = await create_refresh_token(db_session, attendee_user.id)
+    await db_session.commit()
+    assert refresh_row.revoked is False
+
+    resp = await client.patch(
+        "/api/v1/users/me",
+        headers=attendee_user.headers,  # type: ignore[attr-defined]
+        json={
+            "old_password": attendee_user.raw_password,  # type: ignore[attr-defined]
+            "new_password": "BrandNewStrongPass123!",
+        },
+    )
+    assert resp.status_code == 200
+
+    await db_session.refresh(refresh_row)
+    assert refresh_row.revoked is True
+
+    revoked_count = len(
+        (
+            await db_session.execute(
+                select(RefreshToken).where(
+                    RefreshToken.user_id == attendee_user.id,
+                    RefreshToken.revoked.is_(False),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert revoked_count == 0
+
+    audit_row = (
+        await db_session.execute(
+            select(AuditLog).where(
+                AuditLog.entity_type == "User",
+                AuditLog.entity_id == attendee_user.id,
+                AuditLog.action == "USER_PASSWORD_CHANGE",
+            )
+        )
+    ).scalar_one()
+    assert audit_row.actor_id == attendee_user.id
+
+
+@pytest.mark.asyncio
+async def test_patch_users_me_old_password_max_length_rejected(
+    client: AsyncClient,
+    attendee_user: User,
+) -> None:
+    """old_password > 128 characters is rejected with 422."""
+    resp = await client.patch(
+        "/api/v1/users/me",
+        headers=attendee_user.headers,  # type: ignore[attr-defined]
+        json={
+            "old_password": "A" * 129,
+            "new_password": "BrandNewStrongPass123!",
+        },
+    )
+    assert resp.status_code == 422

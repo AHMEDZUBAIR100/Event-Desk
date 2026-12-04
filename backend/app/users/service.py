@@ -2,14 +2,15 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.token_service import revoke_user_tokens
 from app.core.security import hash_password, verify_password
 from app.db.filters import filter_active
 from app.models.audit import AuditLog
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.schemas.users import AdminUserUpdate, UserUpdateMe, UserUpdatePassword
 
 
@@ -24,6 +25,7 @@ async def update_current_user(
     payload: UserUpdateMe,
 ) -> User:
     """Updates the authenticated user's profile and/or password."""
+    password_changed = False
     if payload.old_password is not None and payload.new_password is not None:
         if not verify_password(payload.old_password, user.hashed_password):
             raise HTTPException(
@@ -38,11 +40,24 @@ async def update_current_user(
             )
 
         user.hashed_password = hash_password(payload.new_password)
+        password_changed = True
 
     if payload.full_name is not None:
         user.full_name = payload.full_name
 
     user.updated_at = datetime.now(UTC)
+
+    if password_changed:
+        await revoke_user_tokens(db, user.id)
+        db.add(
+            AuditLog(
+                actor_id=user.id,
+                action="USER_PASSWORD_CHANGE",
+                entity_type="User",
+                entity_id=user.id,
+                metadata_json={},
+            )
+        )
 
     await db.commit()
     await db.refresh(user)
@@ -70,17 +85,24 @@ async def admin_list_users(
     include_deleted: bool = False,
     limit: int = 50,
     offset: int = 0,
-) -> list[User]:
-    """Lists users for administrators.
+) -> tuple[list[User], int]:
+    """Lists users for administrators with total count.
 
     By default, soft-deleted records are excluded.
     """
+    count_stmt = select(func.count(User.id))
     stmt = select(User)
     if not include_deleted:
+        count_stmt = filter_active(count_stmt, User)
         stmt = filter_active(stmt, User)
+
+    total = int((await db.execute(count_stmt)).scalar_one())
+    if total == 0:
+        return [], 0
+
     stmt = stmt.order_by(User.created_at.desc(), User.id).limit(limit).offset(offset)
     result = await db.execute(stmt)
-    return list(result.scalars().all())
+    return list(result.scalars().all()), total
 
 
 async def admin_update_user(
@@ -102,6 +124,18 @@ async def admin_update_user(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"User with id '{user_id}' was not found.",
         )
+
+    if actor_id is not None and actor_id == target_user.id:
+        is_demoting = update_data.role is not None and update_data.role != UserRole.ADMIN
+        is_deactivating = update_data.is_active is False
+        is_soft_deleting = update_data.is_deleted is True or (
+            "deleted_at" in update_data.model_fields_set and update_data.deleted_at is not None
+        )
+        if is_demoting or is_deactivating or is_soft_deleting:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Administrators cannot deactivate, soft-delete, or demote their own account.",
+            )
 
     audit_meta: dict[str, str | bool | None] = {}
     should_revoke_tokens = False
@@ -129,10 +163,14 @@ async def admin_update_user(
     elif update_data.is_deleted is False:
         target_user.deleted_at = None
         audit_meta["deleted_at"] = None
-    elif update_data.deleted_at is not None:
-        target_user.deleted_at = update_data.deleted_at
-        audit_meta["deleted_at"] = target_user.deleted_at.isoformat()
-        should_revoke_tokens = True
+    elif "deleted_at" in update_data.model_fields_set:
+        if update_data.deleted_at is not None:
+            target_user.deleted_at = update_data.deleted_at
+            audit_meta["deleted_at"] = target_user.deleted_at.isoformat()
+            should_revoke_tokens = True
+        else:
+            target_user.deleted_at = None
+            audit_meta["deleted_at"] = None
 
     if should_revoke_tokens:
         await revoke_user_tokens(db, target_user.id)
@@ -149,6 +187,14 @@ async def admin_update_user(
     )
     db.add(audit_entry)
 
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot restore user because an active account already uses this email.",
+        ) from exc
+
     await db.refresh(target_user)
     return target_user

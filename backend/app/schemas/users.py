@@ -28,6 +28,7 @@ class UserUpdatePassword(BaseModel):
     old_password: str = Field(
         ...,
         min_length=1,
+        max_length=128,
         description="Current plaintext password",
     )
     new_password: str = Field(
@@ -55,6 +56,7 @@ class UserUpdateMe(BaseModel):
     old_password: str | None = Field(
         default=None,
         min_length=1,
+        max_length=128,
         description="Current plaintext password (required when changing password)",
     )
     new_password: str | None = Field(
@@ -101,3 +103,18 @@ class AdminUserUpdate(BaseModel):
     is_deleted: bool | None = None
 
     model_config = ConfigDict(extra="ignore")
+
+    @model_validator(mode="after")
+    def require_at_least_one_field(self) -> "AdminUserUpdate":
+        if not self.model_fields_set:
+            raise ValueError("At least one field must be provided.")
+        return self
+
+
+class AdminUserListResponse(BaseModel):
+    """Paginated list of users returned to administrators."""
+
+    items: list[UserRead]
+    total: int
+    limit: int
+    offset: int
