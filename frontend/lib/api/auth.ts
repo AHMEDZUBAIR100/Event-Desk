@@ -8,13 +8,19 @@ import type {
   LoginRequest,
   RegisterRequest,
   UserRead,
+  UserUpdateMe,
 } from "@/lib/api/types";
+import {
+  refreshSessionOnce,
+  SessionRefreshError,
+} from "@/lib/auth/session";
 
 async function authRequest<T>(
   path: string,
   init: RequestInit = {},
 ): Promise<T> {
   const headers = new Headers(init.headers);
+  headers.set("X-Requested-With", "EventDesk");
 
   if (init.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
@@ -52,34 +58,25 @@ export function register(payload: RegisterRequest): Promise<UserRead> {
   });
 }
 
-let restoreInFlight: Promise<AuthSession | null> | null = null;
-
-async function restoreSessionInternal(): Promise<AuthSession | null> {
+export async function restoreSession(): Promise<AuthSession | null> {
   try {
-    return await authRequest<AuthSession>("/api/auth/session", {
-      method: "POST",
-    });
+    return await refreshSessionOnce();
   } catch (error) {
-    if (error instanceof ApiError && error.status === 401) {
-      return null;
+    if (error instanceof SessionRefreshError) {
+      if (error.status === 401) {
+        return null;
+      }
+      throw new ApiError(error.status, error.message);
     }
 
     throw error;
   }
 }
 
-export function restoreSession(): Promise<AuthSession | null> {
-  if (!restoreInFlight) {
-    restoreInFlight = restoreSessionInternal().finally(() => {
-      restoreInFlight = null;
-    });
-  }
-
-  return restoreInFlight;
-}
-
 export async function logout(accessToken: string | null): Promise<void> {
-  const headers = new Headers();
+  const headers = new Headers({
+    "X-Requested-With": "EventDesk",
+  });
 
   if (accessToken) {
     headers.set("Authorization", `Bearer ${accessToken}`);
@@ -97,6 +94,9 @@ export async function logout(accessToken: string | null): Promise<void> {
   }
 }
 
-export function getMe(): Promise<UserRead> {
-  return apiFetch<UserRead>("/users/me");
+export function updateMe(payload: UserUpdateMe): Promise<UserRead> {
+  return apiFetch<UserRead>("/users/me", {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
 }

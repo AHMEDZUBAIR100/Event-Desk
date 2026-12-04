@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 
+import { AccountSettingsDialog } from "@/components/auth/account-settings-dialog";
 import { NotificationBell } from "@/components/notifications/notification-bell";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
@@ -50,59 +51,69 @@ function Brand({ onClick }: { onClick?: () => void }) {
 
 function UserMenu() {
   const { user, logout } = useAuth();
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   if (!user) {
     return null;
   }
 
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="ghost" className="h-9 gap-2 px-2">
-          <span className="grid h-7 w-7 place-items-center rounded-full border border-border text-[11px] font-medium">
-            {getInitials(user.full_name)}
-          </span>
-          <span className="hidden max-w-32 truncate text-sm sm:block">
-            {user.full_name}
-          </span>
-          <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-60">
-        <DropdownMenuLabel className="font-normal">
-          <span className="block truncate text-sm font-medium">
-            {user.full_name}
-          </span>
-          <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-            {user.email}
-          </span>
-          <span className="mt-2 block text-xs text-muted-foreground">
-            {formatRole(user.role)}
-          </span>
-        </DropdownMenuLabel>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem asChild>
-          <Link href="/bookings">My bookings</Link>
-        </DropdownMenuItem>
-        <DropdownMenuItem asChild>
-          <Link href="/notifications">Notifications</Link>
-        </DropdownMenuItem>
-        {user.role === "organizer" || user.role === "admin" ? (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" className="h-9 gap-2 px-2">
+            <span className="grid h-7 w-7 place-items-center rounded-full border border-border text-[11px] font-medium">
+              {getInitials(user.full_name)}
+            </span>
+            <span className="hidden max-w-32 truncate text-sm sm:block">
+              {user.full_name}
+            </span>
+            <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-60">
+          <DropdownMenuLabel className="font-normal">
+            <span className="block truncate text-sm font-medium">
+              {user.full_name}
+            </span>
+            <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+              {user.email}
+            </span>
+            <span className="mt-2 block text-xs text-muted-foreground">
+              {formatRole(user.role)}
+            </span>
+          </DropdownMenuLabel>
+          <DropdownMenuSeparator />
           <DropdownMenuItem asChild>
-            <Link href="/dashboard">Dashboard</Link>
+            <Link href="/bookings">My bookings</Link>
           </DropdownMenuItem>
-        ) : null}
-        {user.role === "admin" ? (
           <DropdownMenuItem asChild>
-            <Link href="/admin">Admin</Link>
+            <Link href="/notifications">Notifications</Link>
           </DropdownMenuItem>
-        ) : null}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => void logout()}>
-          Sign out
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+          {user.role === "organizer" || user.role === "admin" ? (
+            <DropdownMenuItem asChild>
+              <Link href="/dashboard">Dashboard</Link>
+            </DropdownMenuItem>
+          ) : null}
+          {user.role === "admin" ? (
+            <DropdownMenuItem asChild>
+              <Link href="/admin">Admin</Link>
+            </DropdownMenuItem>
+          ) : null}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
+            Account settings
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => void logout()}>
+            Sign out
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <AccountSettingsDialog
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+      />
+    </>
   );
 }
 
