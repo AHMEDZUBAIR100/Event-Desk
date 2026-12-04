@@ -34,13 +34,32 @@ function getSafeNextPath(): string {
     !next ||
     !next.startsWith("/") ||
     next.startsWith("//") ||
-    next.startsWith("/login") ||
-    next.startsWith("/register")
+    next.includes("\\") ||
+    [...next].some((ch) => {
+      const code = ch.charCodeAt(0);
+      return code <= 0x1f || code === 0x7f;
+    })
   ) {
     return "/events";
   }
 
-  return next;
+  try {
+    const parsed = new URL(next, window.location.origin);
+    if (parsed.origin !== window.location.origin) {
+      return "/events";
+    }
+    if (
+      parsed.pathname === "/login" ||
+      parsed.pathname.startsWith("/login/") ||
+      parsed.pathname === "/register" ||
+      parsed.pathname.startsWith("/register/")
+    ) {
+      return "/events";
+    }
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return "/events";
+  }
 }
 
 export function LoginForm() {
