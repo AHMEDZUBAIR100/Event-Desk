@@ -7,6 +7,8 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.token_service import create_refresh_token
+from app.core.config import settings
+from app.core.redis import get_redis
 from app.core.security import (
     create_access_token,
     hash_password,
@@ -346,7 +348,7 @@ async def test_refresh_rotates_and_rejects_reuse(
     client: AsyncClient,
     attendee_user: User,
 ) -> None:
-    """A refresh token rotates once; the old token can never be reused."""
+    """A refresh token rotates once; replaying a revoked token revokes all active tokens."""
     login_data = await _login(
         client,
         attendee_user.email,
@@ -364,17 +366,25 @@ async def test_refresh_rotates_and_rejects_reuse(
     assert rotated["access_token"]
     assert rotated["user"]["id"] == str(attendee_user.id)
 
+    second_rotation = await client.post(
+        "/api/v1/auth/refresh",
+        json={"refresh_token": rotated["refresh_token"]},
+    )
+    assert second_rotation.status_code == 200
+    third_token = second_rotation.json()["refresh_token"]
+
+    # Replaying the revoked first token returns 401 and revokes the active token chain.
     reuse_response = await client.post(
         "/api/v1/auth/refresh",
         json={"refresh_token": old_refresh},
     )
     assert reuse_response.status_code == 401
 
-    second_rotation = await client.post(
+    revoked_active = await client.post(
         "/api/v1/auth/refresh",
-        json={"refresh_token": rotated["refresh_token"]},
+        json={"refresh_token": third_token},
     )
-    assert second_rotation.status_code == 200
+    assert revoked_active.status_code == 401
 
 
 @pytest.mark.asyncio
@@ -628,3 +638,42 @@ async def test_full_auth_flow(
         assert refresh_after_logout.status_code == 401
     finally:
         await _delete_users(db_session, [email])
+
+
+@pytest.mark.asyncio
+async def test_login_password_max_length_rejected(client: AsyncClient) -> None:
+    """Login rejects passwords exceeding 128 characters with 422."""
+    resp = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "user@example.com", "password": "A" * 129},
+    )
+    assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_auth_rate_limiting_returns_429_with_retry_after(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exceeding AUTH_RATE_LIMIT_MAX_REQUESTS returns 429 with Retry-After."""
+    redis_client = get_redis()
+    await redis_client.delete("ratelimit:auth:login:127.0.0.1")
+    monkeypatch.setattr(settings, "AUTH_RATE_LIMIT_MAX_REQUESTS", 2)
+    monkeypatch.setattr(settings, "AUTH_RATE_LIMIT_WINDOW_SECONDS", 60)
+
+    try:
+        for _ in range(2):
+            resp = await client.post(
+                "/api/v1/auth/login",
+                json={"email": "missing@example.com", "password": "WrongPassword123!"},
+            )
+            assert resp.status_code == 401
+
+        blocked = await client.post(
+            "/api/v1/auth/login",
+            json={"email": "missing@example.com", "password": "WrongPassword123!"},
+        )
+        assert blocked.status_code == 429
+        assert int(blocked.headers["Retry-After"]) >= 1
+    finally:
+        await redis_client.delete("ratelimit:auth:login:127.0.0.1")
