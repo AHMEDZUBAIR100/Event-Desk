@@ -1,13 +1,14 @@
-import type { AuthSession } from "@/lib/api/types";
 import {
   clearAccessToken,
   getAccessToken,
-  setAccessToken,
+  hasActiveSession,
+  refreshSessionOnce,
+  SESSION_UPDATED_EVENT,
 } from "@/lib/auth/session";
 
 const API_BASE = "/api/v1";
 
-export const SESSION_UPDATED_EVENT = "eventdesk:session-updated";
+export { SESSION_UPDATED_EVENT };
 
 export class ApiError extends Error {
   status: number;
@@ -44,45 +45,13 @@ export async function readErrorMessage(
   return response.statusText || "Something went wrong. Please try again.";
 }
 
-let refreshInFlight: Promise<boolean> | null = null;
-
 async function refreshAccessToken(): Promise<boolean> {
-  if (!refreshInFlight) {
-    refreshInFlight = (async () => {
-      try {
-        const response = await fetch("/api/auth/refresh", {
-          method: "POST",
-          credentials: "same-origin",
-          cache: "no-store",
-        });
-
-        if (!response.ok) {
-          clearAccessToken();
-          window.dispatchEvent(
-            new CustomEvent(SESSION_UPDATED_EVENT, { detail: null }),
-          );
-          return false;
-        }
-
-        const auth = (await response.json()) as AuthSession;
-        setAccessToken(auth.access_token, auth.expires_in);
-        window.dispatchEvent(
-          new CustomEvent(SESSION_UPDATED_EVENT, { detail: auth.user }),
-        );
-        return true;
-      } catch {
-        clearAccessToken();
-        window.dispatchEvent(
-          new CustomEvent(SESSION_UPDATED_EVENT, { detail: null }),
-        );
-        return false;
-      } finally {
-        refreshInFlight = null;
-      }
-    })();
+  try {
+    const session = await refreshSessionOnce();
+    return Boolean(session);
+  } catch {
+    return false;
   }
-
-  return refreshInFlight;
 }
 
 export async function apiFetch<T>(
@@ -90,7 +59,16 @@ export async function apiFetch<T>(
   init: RequestInit = {},
   allowRetry = true,
 ): Promise<T> {
+  if (
+    hasActiveSession() &&
+    !getAccessToken() &&
+    !path.startsWith("/auth/")
+  ) {
+    await refreshAccessToken();
+  }
+
   const headers = new Headers(init.headers);
+  headers.set("X-Requested-With", "EventDesk");
   const accessToken = getAccessToken();
 
   if (accessToken) {
@@ -117,6 +95,9 @@ export async function apiFetch<T>(
   }
 
   if (!response.ok) {
+    if (response.status === 401 && !path.startsWith("/auth/")) {
+      clearAccessToken();
+    }
     throw new ApiError(response.status, await readErrorMessage(response));
   }
 
