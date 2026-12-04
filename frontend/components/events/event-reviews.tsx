@@ -179,22 +179,38 @@ function StarRatingSelector({
 const MENTION_SPLIT_RE =
   /(?<![A-Za-z0-9._%+-])(@(?:[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9])?))/g;
 
-function CommentWithMentions({ text }: { text: string }) {
+function CommentWithMentions({
+  text,
+  mentions,
+}: {
+  text: string;
+  mentions?: string[];
+}) {
+  const mentionSet = mentions
+    ? new Set(mentions.map((item) => item.toLowerCase()))
+    : null;
   const parts = text.split(MENTION_SPLIT_RE);
   return (
     <p className="mt-2 whitespace-pre-line text-sm leading-6 text-muted-foreground">
-      {parts.map((part, index) =>
-        part.startsWith("@") ? (
-          <span
-            key={index}
-            className="font-medium text-foreground underline decoration-border underline-offset-2"
-          >
-            {part}
-          </span>
-        ) : (
-          <span key={index}>{part}</span>
-        ),
-      )}
+      {parts.map((part, index) => {
+        if (part.startsWith("@")) {
+          const normalized = part
+            .slice(1)
+            .replace(/[._-]+$/, "")
+            .toLowerCase();
+          if (!mentionSet || mentionSet.has(normalized)) {
+            return (
+              <span
+                key={index}
+                className="font-medium text-foreground underline decoration-border underline-offset-2"
+              >
+                {part}
+              </span>
+            );
+          }
+        }
+        return <span key={index}>{part}</span>;
+      })}
     </p>
   );
 }
@@ -252,7 +268,7 @@ export function EventReviews({
   }, [eventId, user?.id]);
 
   const reviewsQuery = useQuery({
-    queryKey: ["reviews", eventId, page],
+    queryKey: ["reviews", eventId, page, user?.id ?? "anon"],
     queryFn: () => getEventReviews(eventId, { page, size: PAGE_SIZE }),
     enabled: Boolean(eventId),
     placeholderData: keepPreviousData,
@@ -382,7 +398,10 @@ export function EventReviews({
 
   const userHasReviewed =
     alreadyReviewed ||
+    Boolean(reviewsQuery.data?.viewer_has_reviewed) ||
     Boolean(user && items.some((review) => review.user_id === user.id));
+  const viewerCanReview =
+    Boolean(reviewsQuery.data?.viewer_can_review) && !userHasReviewed;
   const canReply = Boolean(
     user && (user.role === "admin" || user.id === organizerId),
   );
@@ -466,7 +485,8 @@ export function EventReviews({
 
       {/* Create review form */}
       <div className="mt-6">
-        {authStatus === "loading" ? (
+        {authStatus === "loading" ||
+        (Boolean(user) && reviewsQuery.isLoading) ? (
           <Skeleton className="h-28 w-full rounded-lg" />
         ) : !user ? (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border px-5 py-4">
@@ -474,13 +494,22 @@ export function EventReviews({
               Booked tickets for this event? Sign in to share a review.
             </p>
             <Button variant="secondary" size="sm" asChild>
-              <Link href="/login">Sign in to review</Link>
+              <Link
+                href={`/login?next=${encodeURIComponent(`/events/${eventId}`)}`}
+              >
+                Sign in to review
+              </Link>
             </Button>
           </div>
         ) : userHasReviewed ? (
           <div className="rounded-lg border px-5 py-3.5 text-xs text-muted-foreground">
             You have already reviewed this event. You can edit or delete your
             review below.
+          </div>
+        ) : !viewerCanReview ? (
+          <div className="rounded-lg border px-5 py-3.5 text-xs text-muted-foreground">
+            Only attendees with a confirmed booking for this event can submit a
+            review.
           </div>
         ) : (
           <form
@@ -711,7 +740,10 @@ export function EventReviews({
                     </div>
                   </form>
                 ) : (
-                  <CommentWithMentions text={review.comment} />
+                  <CommentWithMentions
+                    text={review.comment}
+                    mentions={review.mentions}
+                  />
                 )}
 
                 {/* Reply form (one-level only, organizer/admin) */}
@@ -887,7 +919,10 @@ export function EventReviews({
                               </div>
                             </form>
                           ) : (
-                            <CommentWithMentions text={reply.comment} />
+                            <CommentWithMentions
+                              text={reply.comment}
+                              mentions={reply.mentions}
+                            />
                           )}
                         </div>
                       );
