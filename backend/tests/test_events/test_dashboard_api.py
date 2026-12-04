@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.audit import AuditLog
@@ -238,4 +238,110 @@ async def test_managed_events_stats_and_event_bookings_scoping_and_accuracy(
             )
         )
         await db_session.execute(delete(Event).where(Event.id.in_(created_event_ids)))
+        await db_session.commit()
+
+
+@pytest.mark.asyncio
+async def test_cancelling_event_cancels_bookings_excludes_revenue_and_delete_blocks_active_bookings(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    organizer_user: User,
+    attendee_user: User,
+    event_factory: Any,
+) -> None:
+    """Cancelling an event cancels its active bookings and excludes its revenue; deleting booked event returns 409."""
+    ev = await event_factory(
+        organizer_user,
+        title="Cancellable Booked Event",
+        status=EventStatus.PUBLISHED,
+        price=Decimal("40.00"),
+        total_tickets=20,
+        tickets_available=15,
+    )
+    b_confirmed = Booking(
+        user_id=attendee_user.id,
+        event_id=ev.id,
+        quantity=3,
+        total_price=Decimal("120.00"),
+        status=BookingStatus.CONFIRMED,
+    )
+    b_pending = Booking(
+        user_id=attendee_user.id,
+        event_id=ev.id,
+        quantity=2,
+        total_price=Decimal("80.00"),
+        status=BookingStatus.PENDING,
+    )
+    db_session.add_all([b_confirmed, b_pending])
+    await db_session.commit()
+
+    try:
+        # Soft-deleting an event with active bookings must fail with 409.
+        delete_conflict = await client.delete(
+            f"/api/v1/events/{ev.id}",
+            headers=organizer_user.headers,  # type: ignore[attr-defined]
+        )
+        assert delete_conflict.status_code == 409
+        assert (
+            delete_conflict.json()["detail"]
+            == "Cannot delete an event with active bookings. Cancel the event first."
+        )
+
+        # Cancelling the event bulk-cancels active bookings and excludes revenue.
+        cancel_resp = await client.patch(
+            f"/api/v1/events/{ev.id}",
+            headers=organizer_user.headers,  # type: ignore[attr-defined]
+            json={"status": EventStatus.CANCELLED.value},
+        )
+        assert cancel_resp.status_code == 200
+
+        statuses = list(
+            (
+                await db_session.execute(
+                    select(Booking.status)
+                    .where(Booking.event_id == ev.id)
+                    .order_by(Booking.created_at.asc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert statuses == [BookingStatus.CANCELLED, BookingStatus.CANCELLED]
+
+        mine_resp = await client.get(
+            "/api/v1/events/mine",
+            headers=organizer_user.headers,  # type: ignore[attr-defined]
+        )
+        assert mine_resp.status_code == 200
+        ev_item = next(item for item in mine_resp.json()["items"] if item["id"] == str(ev.id))
+        assert ev_item["tickets_sold"] == 0
+        assert ev_item["revenue"] == "0.00"
+        assert ev_item["bookings_count"] == 0
+
+        stats_resp = await client.get(
+            "/api/v1/events/stats",
+            headers=organizer_user.headers,  # type: ignore[attr-defined]
+        )
+        assert stats_resp.status_code == 200
+        stats = stats_resp.json()
+        assert stats["total_tickets_sold"] == 0
+        assert stats["total_revenue"] == "0.00"
+        assert stats["total_bookings"] == 0
+
+        # Once cancelled (no active bookings remain), soft-delete succeeds.
+        delete_ok = await client.delete(
+            f"/api/v1/events/{ev.id}",
+            headers=organizer_user.headers,  # type: ignore[attr-defined]
+        )
+        assert delete_ok.status_code == 204
+    finally:
+        await db_session.rollback()
+        await db_session.execute(delete(Booking).where(Booking.event_id == ev.id))
+        await db_session.execute(
+            delete(AuditLog).where(
+                AuditLog.entity_type == "Event",
+                AuditLog.entity_id == ev.id,
+            )
+        )
+        await db_session.execute(delete(Event).where(Event.id == ev.id))
         await db_session.commit()

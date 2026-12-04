@@ -7,7 +7,7 @@ from decimal import Decimal
 from typing import Any
 
 from fastapi import HTTPException, status
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -296,12 +296,12 @@ async def list_events(
 
 
 async def get_event_detail(db: AsyncSession, event_id: uuid.UUID) -> Event:
-    """Return a published, non-deleted event or raise 404."""
+    """Return a non-draft, non-deleted event (published, completed, or cancelled) or raise 404."""
     stmt = (
         select(Event)
         .where(
             Event.id == event_id,
-            Event.status == EventStatus.PUBLISHED,
+            Event.status != EventStatus.DRAFT,
             Event.deleted_at.is_(None),
         )
         .options(*_EVENT_LOAD_OPTIONS)
@@ -349,28 +349,29 @@ async def list_managed_events(
     )
     events = list((await db.execute(stmt)).scalars().all())
 
-    event_ids = [ev.id for ev in events]
-    sales_stmt = (
-        select(
-            Booking.event_id,
-            func.coalesce(func.sum(Booking.quantity), 0),
-            func.coalesce(func.sum(Booking.total_price), Decimal("0.00")),
-            func.count(Booking.id),
-        )
-        .where(
-            Booking.event_id.in_(event_ids),
-            Booking.status == BookingStatus.CONFIRMED,
-            Booking.deleted_at.is_(None),
-        )
-        .group_by(Booking.event_id)
-    )
+    non_cancelled_event_ids = [ev.id for ev in events if ev.status != EventStatus.CANCELLED]
     sales_by_event: dict[uuid.UUID, tuple[int, Decimal, int]] = {}
-    for ev_id, sold, rev, count in (await db.execute(sales_stmt)).all():
-        sales_by_event[ev_id] = (
-            int(sold or 0),
-            Decimal(rev or 0).quantize(Decimal("0.01")),
-            int(count or 0),
+    if non_cancelled_event_ids:
+        sales_stmt = (
+            select(
+                Booking.event_id,
+                func.coalesce(func.sum(Booking.quantity), 0),
+                func.coalesce(func.sum(Booking.total_price), Decimal("0.00")),
+                func.count(Booking.id),
+            )
+            .where(
+                Booking.event_id.in_(non_cancelled_event_ids),
+                Booking.status == BookingStatus.CONFIRMED,
+                Booking.deleted_at.is_(None),
+            )
+            .group_by(Booking.event_id)
         )
+        for ev_id, sold, rev, count in (await db.execute(sales_stmt)).all():
+            sales_by_event[ev_id] = (
+                int(sold or 0),
+                Decimal(rev or 0).quantize(Decimal("0.01")),
+                int(count or 0),
+            )
 
     enriched: list[OrganizerEventRead] = []
     for ev in events:
@@ -419,7 +420,10 @@ async def get_dashboard_stats(
             sales_over_time=[],
         )
 
-    scoped_event_ids = select(Event.id).where(*event_conditions)
+    scoped_event_ids = select(Event.id).where(
+        *event_conditions,
+        Event.status != EventStatus.CANCELLED,
+    )
     confirmed_booking_conditions = (
         Booking.event_id.in_(scoped_event_ids),
         Booking.status == BookingStatus.CONFIRMED,
@@ -458,7 +462,8 @@ async def get_dashboard_stats(
             Booking,
             (Booking.event_id == Event.id)
             & (Booking.status == BookingStatus.CONFIRMED)
-            & (Booking.deleted_at.is_(None)),
+            & (Booking.deleted_at.is_(None))
+            & (Event.status != EventStatus.CANCELLED),
         )
         .where(*event_conditions)
         .group_by(Event.id)
@@ -652,13 +657,42 @@ async def update_event(
     if "tag_ids" in changed_fields:
         event.tags = tags or []
 
-    event.updated_at = datetime.now(UTC)
+    now = datetime.now(UTC)
+    event.updated_at = now
 
     audit_metadata: dict[str, Any] = {"changed_fields": sorted(changed_fields)}
     if target_status is not None and target_status != old_status:
         audit_metadata["old_status"] = old_status.value
         audit_metadata["new_status"] = target_status.value
     was_cancelled = target_status == EventStatus.CANCELLED and old_status != EventStatus.CANCELLED
+
+    cancelled_notify_user_ids: list[str] = []
+    if was_cancelled:
+        active_users_stmt = (
+            select(Booking.user_id)
+            .join(User, Booking.user_id == User.id)
+            .where(
+                Booking.event_id == event.id,
+                Booking.status.in_([BookingStatus.CONFIRMED, BookingStatus.PENDING]),
+                Booking.deleted_at.is_(None),
+                User.deleted_at.is_(None),
+                User.is_active.is_(True),
+            )
+            .distinct()
+        )
+        cancelled_notify_user_ids = [
+            str(uid) for uid in (await db.execute(active_users_stmt)).scalars().all()
+        ]
+        await db.execute(
+            update(Booking)
+            .where(
+                Booking.event_id == event.id,
+                Booking.status.in_([BookingStatus.CONFIRMED, BookingStatus.PENDING]),
+                Booking.deleted_at.is_(None),
+            )
+            .values(status=BookingStatus.CANCELLED, updated_at=now)
+        )
+
     action = "EVENT_CANCEL" if was_cancelled else "EVENT_UPDATE"
     _audit(
         db,
@@ -678,6 +712,7 @@ async def update_event(
             hooks.on_event_cancelled,
             event_id=loaded.id,
             event_title=loaded.title,
+            user_ids=cancelled_notify_user_ids,
         )
     if new_tickets_available is not None:
         await _dispatch_post_commit(
@@ -691,8 +726,26 @@ async def update_event(
 
 async def soft_delete_event(db: AsyncSession, event: Event, actor_id: uuid.UUID) -> None:
     """Soft-delete an event and record the audit row atomically."""
-    event.deleted_at = datetime.now(UTC)
-    event.updated_at = datetime.now(UTC)
+    active_booking_id = (
+        await db.execute(
+            select(Booking.id)
+            .where(
+                Booking.event_id == event.id,
+                Booking.status.in_([BookingStatus.CONFIRMED, BookingStatus.PENDING]),
+                Booking.deleted_at.is_(None),
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if active_booking_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot delete an event with active bookings. Cancel the event first.",
+        )
+
+    now = datetime.now(UTC)
+    event.deleted_at = now
+    event.updated_at = now
 
     _audit(
         db,

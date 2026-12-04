@@ -1,5 +1,6 @@
 """Post-commit side-effect hooks for event lifecycle transitions (ADR 003)."""
 
+import asyncio
 import uuid
 
 from app.realtime.pubsub import publish_event_availability
@@ -10,11 +11,14 @@ async def on_event_cancelled(
     *,
     event_id: uuid.UUID,
     event_title: str,
+    user_ids: list[str] | None = None,
 ) -> None:
     """Dispatch Celery cancellation notifications to all active ticket holders."""
-    notify_event_cancelled_task.delay(
+    await asyncio.to_thread(
+        notify_event_cancelled_task.delay,
         event_id=str(event_id),
         event_title=event_title,
+        user_ids=user_ids,
     )
 
 
