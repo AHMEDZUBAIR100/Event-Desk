@@ -9,10 +9,12 @@ import {
 import {
   AlertCircle,
   CalendarPlus,
+  CheckCircle2,
   ExternalLink,
   Pencil,
   Search,
   Send,
+  Trash2,
   Users,
   XCircle,
 } from "lucide-react";
@@ -39,7 +41,7 @@ import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api/client";
-import { getManagedEvents, updateEvent } from "@/lib/api/events";
+import { deleteEvent, getManagedEvents, updateEvent } from "@/lib/api/events";
 import type { EventStatus, OrganizerEventRead } from "@/lib/api/types";
 import { useAuth } from "@/lib/auth/auth-provider";
 import { formatEventDate, formatPrice } from "@/lib/format";
@@ -78,6 +80,9 @@ export function OrganizerDashboard() {
   const [cancelTarget, setCancelTarget] = useState<OrganizerEventRead | null>(
     null,
   );
+  const [deleteTarget, setDeleteTarget] = useState<OrganizerEventRead | null>(
+    null,
+  );
 
   const hasAccess =
     authStatus === "authenticated" &&
@@ -103,11 +108,15 @@ export function OrganizerDashboard() {
       status,
     }: {
       eventId: string;
-      status: "published" | "cancelled";
+      status: "published" | "cancelled" | "completed";
     }) => updateEvent(eventId, { status }),
     onSuccess: (updated) => {
       toast.success(
-        updated.status === "published" ? "Event published" : "Event cancelled",
+        updated.status === "published"
+          ? "Event published"
+          : updated.status === "completed"
+            ? "Event marked completed"
+            : "Event cancelled",
       );
       setCancelTarget(null);
       void queryClient.invalidateQueries({ queryKey: ["managed-events"] });
@@ -120,6 +129,25 @@ export function OrganizerDashboard() {
         error instanceof ApiError
           ? error.message
           : "Could not update event status.",
+      );
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (eventId: string) => deleteEvent(eventId),
+    onSuccess: (_data, eventId) => {
+      toast.success("Event deleted");
+      setDeleteTarget(null);
+      void queryClient.invalidateQueries({ queryKey: ["managed-events"] });
+      void queryClient.invalidateQueries({ queryKey: ["events"] });
+      void queryClient.invalidateQueries({ queryKey: ["dashboard", "stats"] });
+      void queryClient.invalidateQueries({ queryKey: ["event", eventId] });
+    },
+    onError: (error) => {
+      toast.error(
+        error instanceof ApiError
+          ? error.message
+          : "Could not delete this event.",
       );
     },
   });
@@ -386,6 +414,27 @@ export function OrganizerDashboard() {
                           </Button>
                         ) : null}
 
+                        {ev.status === "published" ? (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            disabled={statusMutation.isPending}
+                            onClick={() =>
+                              statusMutation.mutate({
+                                eventId: ev.id,
+                                status: "completed",
+                              })
+                            }
+                          >
+                            <CheckCircle2
+                              className="h-3.5 w-3.5"
+                              aria-hidden="true"
+                            />
+                            Mark completed
+                          </Button>
+                        ) : null}
+
                         {isEditable ? (
                           <Button
                             type="button"
@@ -399,6 +448,22 @@ export function OrganizerDashboard() {
                               aria-hidden="true"
                             />
                             Cancel
+                          </Button>
+                        ) : null}
+
+                        {ev.tickets_sold === 0 ? (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            disabled={deleteMutation.isPending}
+                            onClick={() => setDeleteTarget(ev)}
+                          >
+                            <Trash2
+                              className="h-3.5 w-3.5"
+                              aria-hidden="true"
+                            />
+                            Delete
                           </Button>
                         ) : null}
                       </div>
@@ -495,6 +560,48 @@ export function OrganizerDashboard() {
               }}
             >
               {statusMutation.isPending ? "Cancelling…" : "Cancel event"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open && !deleteMutation.isPending) {
+            setDeleteTarget(null);
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete event?</DialogTitle>
+            <DialogDescription>
+              Soft-deleting &ldquo;{deleteTarget?.title}&rdquo; hides it from
+              the public catalogue and organizer dashboard. Events with active
+              bookings must be cancelled first.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setDeleteTarget(null)}
+              disabled={deleteMutation.isPending}
+            >
+              Keep event
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={deleteMutation.isPending}
+              onClick={() => {
+                if (deleteTarget) {
+                  deleteMutation.mutate(deleteTarget.id);
+                }
+              }}
+            >
+              {deleteMutation.isPending ? "Deleting…" : "Delete event"}
             </Button>
           </DialogFooter>
         </DialogContent>
