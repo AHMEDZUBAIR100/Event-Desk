@@ -3,6 +3,7 @@
 These hooks are invoked strictly *after* the database transaction commits.
 """
 
+import asyncio
 import logging
 import uuid
 
@@ -23,7 +24,8 @@ async def on_booking_confirmed(
 ) -> None:
     """Dispatch a ``booking_confirmed`` Celery notification after commit."""
     label = f"'{event_title}'" if event_title else "your event"
-    deliver_notification_task.delay(
+    await asyncio.to_thread(
+        deliver_notification_task.delay,
         user_id=str(user_id),
         notification_type=NotificationType.BOOKING_CONFIRMED.value,
         title=f"Booking confirmed{f': {event_title}' if event_title else ''}",
@@ -32,6 +34,7 @@ async def on_booking_confirmed(
             "booking_id": str(booking_id),
             "event_id": str(event_id),
             "quantity": quantity,
+            "dedupe_key": f"booking_confirmed:{booking_id}",
         },
     )
 
@@ -42,14 +45,22 @@ async def on_booking_cancelled(
     user_id: uuid.UUID,
     event_id: uuid.UUID,
     quantity: int,
+    event_title: str | None = None,
 ) -> None:
-    """Stub hook called after a booking cancellation commits successfully."""
-    logger.debug(
-        "Post-commit hook on_booking_cancelled booking_id=%s user_id=%s event_id=%s qty=%d",
-        booking_id,
-        user_id,
-        event_id,
-        quantity,
+    """Dispatch a ``booking_cancellation`` Celery notification after commit."""
+    label = f"'{event_title}'" if event_title else "your event"
+    await asyncio.to_thread(
+        deliver_notification_task.delay,
+        user_id=str(user_id),
+        notification_type=NotificationType.BOOKING_CANCELLATION.value,
+        title=f"Booking cancelled{f': {event_title}' if event_title else ''}",
+        body=f"Your booking for {quantity} ticket(s) to {label} has been cancelled.",
+        data={
+            "booking_id": str(booking_id),
+            "event_id": str(event_id),
+            "quantity": quantity,
+            "dedupe_key": f"booking_cancellation:{booking_id}",
+        },
     )
 
 

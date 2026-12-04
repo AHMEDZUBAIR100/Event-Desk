@@ -1,14 +1,16 @@
 import logging
 import smtplib
+import ssl
 import uuid
 from email.message import EmailMessage
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import settings
 from app.models.booking import Booking, BookingStatus
-from app.models.notification import NotificationType
+from app.models.notification import Notification, NotificationType
 from app.models.user import User
 from app.notifications import service as notification_service
 from app.realtime.pubsub import publish_user_notification_sync
@@ -30,10 +32,26 @@ def send_email_notification(*, to_email: str, subject: str, body: str) -> bool:
     message.set_content(body)
 
     try:
-        with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=5) as smtp:
-            if settings.SMTP_USER and settings.SMTP_PASSWORD:
-                smtp.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
-            smtp.send_message(message)
+        if settings.SMTP_SSL:
+            context = ssl.create_default_context()
+            with smtplib.SMTP_SSL(
+                settings.SMTP_HOST,
+                settings.SMTP_PORT,
+                timeout=5,
+                context=context,
+            ) as smtp:
+                if settings.SMTP_USER and settings.SMTP_PASSWORD:
+                    smtp.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
+                smtp.send_message(message)
+        else:
+            with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=5) as smtp:
+                if settings.SMTP_TLS:
+                    smtp.ehlo()
+                    smtp.starttls(context=ssl.create_default_context())
+                    smtp.ehlo()
+                if settings.SMTP_USER and settings.SMTP_PASSWORD:
+                    smtp.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
+                smtp.send_message(message)
         return True
     except (OSError, smtplib.SMTPException) as exc:
         logger.warning("SMTP delivery failed for %s: %s", to_email, exc)
@@ -61,6 +79,21 @@ async def _create_notification_for_active_user(
         ).scalar_one_or_none()
         if user is None:
             return None
+
+        dedupe_key = data.get("dedupe_key")
+        if isinstance(dedupe_key, str) and dedupe_key:
+            existing = (
+                await db.execute(
+                    select(Notification.id)
+                    .where(
+                        Notification.user_id == user.id,
+                        Notification.data["dedupe_key"].astext == dedupe_key,
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if existing is not None:
+                return None
 
         notification = await notification_service.create_notification(
             db,
@@ -103,7 +136,13 @@ async def _find_active_booked_user_ids(event_id: uuid.UUID) -> list[str]:
         return [str(uid) for uid in user_ids]
 
 
-@celery_app.task(bind=True, name="app.tasks.notifications.deliver_notification")
+@celery_app.task(
+    bind=True,
+    name="app.tasks.notifications.deliver_notification",
+    autoretry_for=(SQLAlchemyError, OSError),
+    retry_backoff=True,
+    max_retries=3,
+)
 def deliver_notification_task(
     self: Any,
     *,
@@ -135,23 +174,38 @@ def deliver_notification_task(
     return str(notification_payload["id"])
 
 
-@celery_app.task(bind=True, name="app.tasks.notifications.notify_event_cancelled")
+@celery_app.task(
+    bind=True,
+    name="app.tasks.notifications.notify_event_cancelled",
+    autoretry_for=(SQLAlchemyError, OSError),
+    retry_backoff=True,
+    max_retries=3,
+)
 def notify_event_cancelled_task(
     self: Any,
     *,
     event_id: str,
     event_title: str,
+    user_ids: list[str] | None = None,
 ) -> list[str]:
     """Fan out ``event_cancelled`` notifications to every user with an active booking."""
-    user_ids = run_async(_find_active_booked_user_ids(uuid.UUID(event_id)))
+    target_user_ids = (
+        user_ids
+        if user_ids is not None
+        else run_async(_find_active_booked_user_ids(uuid.UUID(event_id)))
+    )
     dispatched: list[str] = []
-    for uid in user_ids:
+    for uid in target_user_ids:
         async_result = deliver_notification_task.delay(
             user_id=uid,
             notification_type=NotificationType.EVENT_CANCELLED.value,
             title=f"Event cancelled: {event_title}",
             body=f"The event '{event_title}' has been cancelled.",
-            data={"event_id": event_id, "event_title": event_title},
+            data={
+                "event_id": event_id,
+                "event_title": event_title,
+                "dedupe_key": f"event_cancelled:{event_id}",
+            },
         )
         if async_result.ready() and async_result.result is not None:
             dispatched.append(str(async_result.result))

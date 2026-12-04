@@ -20,6 +20,10 @@ from app.reviews import service as review_service
 from app.schemas.bookings import BookingCreate
 from app.schemas.events import EventUpdate
 from app.schemas.reviews import ReviewCreate
+from app.tasks.maintenance import (
+    collect_upcoming_reminder_targets,
+    complete_finished_events,
+)
 from app.tasks.notifications import deliver_notification_task, send_email_notification
 
 # ---------------------------------------------------------------------------
@@ -883,3 +887,126 @@ async def test_organizer_self_review_and_mention_alias_edit_no_duplicate_notific
         ).scalar_one()
     )
     assert mention_count == 1
+
+
+@pytest.mark.asyncio
+async def test_reply_notifies_parent_author_and_dedupe_prevents_duplicates(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    attendee_user: User,
+    organizer_user: User,
+    make_notif_event: Any,
+) -> None:
+    """Replying without @mention notifies review author; duplicate dedupe_key skips duplicates."""
+    event = await make_notif_event(title="Reply Notify Event", total_tickets=10)
+    book_resp = await client.post(
+        f"/api/v1/events/{event.id}/bookings",
+        headers=attendee_user.headers,  # type: ignore[attr-defined]
+        json={"quantity": 1},
+    )
+    assert book_resp.status_code == 201
+    booking_id = book_resp.json()["id"]
+
+    rev_resp = await client.post(
+        f"/api/v1/events/{event.id}/reviews",
+        headers=attendee_user.headers,  # type: ignore[attr-defined]
+        json={"rating": 5, "comment": "Loved it!"},
+    )
+    assert rev_resp.status_code == 201
+    review_id = rev_resp.json()["id"]
+
+    reply_resp = await client.post(
+        f"/api/v1/reviews/{review_id}/replies",
+        headers=organizer_user.headers,  # type: ignore[attr-defined]
+        json={"comment": "Thank you for coming!"},
+    )
+    assert reply_resp.status_code == 201
+
+    author_notifs = list(
+        (
+            await db_session.execute(
+                select(Notification).where(
+                    Notification.user_id == attendee_user.id,
+                    Notification.type == NotificationType.NEW_REVIEW,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(author_notifs) == 1
+    assert author_notifs[0].data["parent_review_id"] == review_id
+
+    # Cancelling booking dispatches booking_cancellation notification
+    cancel_resp = await client.delete(
+        f"/api/v1/bookings/{booking_id}",
+        headers=attendee_user.headers,  # type: ignore[attr-defined]
+    )
+    assert cancel_resp.status_code == 200
+    cancel_notifs = list(
+        (
+            await db_session.execute(
+                select(Notification).where(
+                    Notification.user_id == attendee_user.id,
+                    Notification.type == NotificationType.BOOKING_CANCELLATION,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(cancel_notifs) == 1
+
+    # Retrying deliver_notification_task with the same dedupe_key is a no-op
+    dup = deliver_notification_task.delay(
+        user_id=str(attendee_user.id),
+        notification_type=NotificationType.BOOKING_CANCELLATION.value,
+        title="Duplicate",
+        body="Should be deduplicated",
+        data={"dedupe_key": f"booking_cancellation:{booking_id}"},
+    )
+    assert dup.get() is None
+
+    after_count = int(
+        (
+            await db_session.execute(
+                select(func.count(Notification.id)).where(
+                    Notification.user_id == attendee_user.id,
+                    Notification.type == NotificationType.BOOKING_CANCELLATION,
+                )
+            )
+        ).scalar_one()
+    )
+    assert after_count == 1
+
+
+@pytest.mark.asyncio
+async def test_maintenance_tasks_complete_events_and_reminders(
+    db_session: AsyncSession,
+    attendee_user: User,
+    make_notif_event: Any,
+) -> None:
+    """Maintenance helpers auto-complete finished events and find 24h reminder targets."""
+    finished = await make_notif_event(title="Finished Show", total_tickets=10)
+    finished.starts_at = datetime.now(UTC) - timedelta(hours=6)
+
+    upcoming = await make_notif_event(title="Tomorrow Show", total_tickets=10)
+    upcoming.starts_at = datetime.now(UTC) + timedelta(hours=6)
+
+    booking = Booking(
+        user_id=attendee_user.id,
+        event_id=upcoming.id,
+        quantity=1,
+        total_price=upcoming.price,
+        status=BookingStatus.CONFIRMED,
+    )
+    db_session.add(booking)
+    await db_session.commit()
+
+    targets = await collect_upcoming_reminder_targets()
+    assert (str(attendee_user.id), str(upcoming.id), "Tomorrow Show") in targets
+
+    completed_count = await complete_finished_events(grace_hours=4)
+    assert completed_count >= 1
+    await db_session.refresh(finished)
+    assert finished.status == EventStatus.COMPLETED
