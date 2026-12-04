@@ -42,9 +42,15 @@ yarn-error.log*
 
 # Environment & Local Secrets
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+!.env.*.example
 *.local
+*.pem
+*.key
+
+# Celery beat schedule
+celerybeat-schedule*
 
 # Office/LibreOffice lock files
 .~lock.*#
@@ -62,3 +68,4 @@ Thumbs.db
 # Docker volumes
 postgres_data/
 redis_data/
+pgadmin_data/
