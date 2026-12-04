@@ -162,13 +162,17 @@ async def _seed_event_and_users() -> dict[str, Any]:
             await db.commit()
             return {
                 "organizer_id": organizer.id,
-                "organizer_token": create_access_token(organizer.id),
+                "organizer_token": create_access_token(
+                    organizer.id, extra_claims={"type": "access"}
+                ),
                 "attendee_id": attendee.id,
-                "attendee_token": create_access_token(attendee.id),
+                "attendee_token": create_access_token(attendee.id, extra_claims={"type": "access"}),
                 "second_attendee_id": second_attendee.id,
-                "second_attendee_token": create_access_token(second_attendee.id),
+                "second_attendee_token": create_access_token(
+                    second_attendee.id, extra_claims={"type": "access"}
+                ),
                 "inactive_id": inactive.id,
-                "inactive_token": create_access_token(inactive.id),
+                "inactive_token": create_access_token(inactive.id, extra_claims={"type": "access"}),
                 "event_id": event.id,
                 "draft_event_id": draft_event.id,
                 "deleted_event_id": deleted_event.id,
@@ -222,7 +226,7 @@ async def _cleanup_seeded(seeded: dict[str, Any]) -> None:
 
 
 def test_ws_event_availability_rejects_missing_draft_and_deleted_events() -> None:
-    """Missing, draft, and soft-deleted events reject /ws/events/{id} connections."""
+    """Missing, draft, and soft-deleted events reject /ws/events/{id} connections with 1008."""
     seeded = _run_db(_seed_event_and_users())
     try:
         with _ws_test_client() as tc:
@@ -231,11 +235,10 @@ def test_ws_event_availability_rejects_missing_draft_and_deleted_events() -> Non
                 seeded["draft_event_id"],
                 seeded["deleted_event_id"],
             ):
-                with (
-                    pytest.raises(WebSocketDisconnect),
-                    tc.websocket_connect(f"/ws/events/{bad_id}"),
-                ):
-                    pass
+                with tc.websocket_connect(f"/ws/events/{bad_id}") as ws:
+                    with pytest.raises(WebSocketDisconnect) as exc_info:
+                        ws.receive_text()
+                    assert exc_info.value.code == 1008
     finally:
         _run_db(_cleanup_seeded(seeded))
 
@@ -325,7 +328,7 @@ def test_ws_event_capacity_update_broadcasts_tickets_available() -> None:
 def test_ws_notifications_auth_and_live_user_isolated_delivery(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """/ws/notifications authenticates query token and streams notifications per user."""
+    """/ws/notifications authenticates first-message token and streams notifications per user."""
     seeded = _run_db(_seed_event_and_users())
     prev_eager = celery_app.conf.task_always_eager
     prev_propagates = celery_app.conf.task_eager_propagates
@@ -336,30 +339,57 @@ def test_ws_notifications_auth_and_live_user_isolated_delivery(
     expired_token = create_access_token(
         seeded["attendee_id"],
         expires_delta=timedelta(minutes=-5),
+        extra_claims={"type": "access"},
+    )
+    short_lived_token = create_access_token(
+        seeded["attendee_id"],
+        expires_delta=timedelta(seconds=1),
+        extra_claims={"type": "access"},
     )
 
     try:
         with _ws_test_client(monkeypatch) as tc:
-            # Missing, malformed, expired, and inactive user tokens are rejected
-            for bad_url in (
+            # Disallowed Origin is rejected with 1008
+            with tc.websocket_connect(
                 "/ws/notifications",
-                "/ws/notifications?token=not-a-jwt",
-                f"/ws/notifications?token={expired_token}",
-                f"/ws/notifications?token={seeded['inactive_token']}",
+                headers={"Origin": "https://evil.example"},
+            ) as bad_origin_ws:
+                with pytest.raises(WebSocketDisconnect) as exc_info:
+                    bad_origin_ws.receive_text()
+                assert exc_info.value.code == 1008
+
+            # Invalid first-message payloads are rejected with 1008
+            for auth_frame in (
+                {"type": "wrong", "token": seeded["attendee_token"]},
+                {"type": "auth", "token": "not-a-jwt"},
+                {"type": "auth", "token": expired_token},
+                {"type": "auth", "token": seeded["inactive_token"]},
             ):
-                with (
-                    pytest.raises(WebSocketDisconnect),
-                    tc.websocket_connect(bad_url),
-                ):
-                    pass
+                with tc.websocket_connect("/ws/notifications") as bad_ws:
+                    bad_ws.send_json(auth_frame)
+                    with pytest.raises(WebSocketDisconnect) as exc_info:
+                        bad_ws.receive_text()
+                    assert exc_info.value.code == 1008
+
+            # Open connection closes with 1008 once JWT expires
+            with tc.websocket_connect("/ws/notifications") as expiring_ws:
+                expiring_ws.send_json({"type": "auth", "token": short_lived_token})
+                with pytest.raises(WebSocketDisconnect) as exc_info:
+                    expiring_ws.receive_text()
+                assert exc_info.value.code == 1008
 
             # Valid connections for two distinct users
             with (
-                tc.websocket_connect(f"/ws/notifications?token={seeded['attendee_token']}") as ws1,
-                tc.websocket_connect(
-                    f"/ws/notifications?token={seeded['second_attendee_token']}"
-                ) as ws2,
+                tc.websocket_connect("/ws/notifications") as ws1,
+                tc.websocket_connect("/ws/notifications") as ws2,
             ):
+                ws1.send_json({"type": "auth", "token": seeded["attendee_token"]})
+                ws2.send_json({"type": "auth", "token": seeded["second_attendee_token"]})
+                ws1.send_text("ping")
+                assert ws1.receive_text() == "pong"
+                ws2.send_text("ping")
+                assert ws2.receive_text() == "pong"
+
                 notif_id = deliver_notification_task.delay(
                     user_id=str(seeded["attendee_id"]),
                     notification_type=NotificationType.MENTION.value,
@@ -408,8 +438,12 @@ def test_ws_dual_channel_booking_end_to_end(monkeypatch: pytest.MonkeyPatch) -> 
         with (
             _ws_test_client(monkeypatch) as tc,
             tc.websocket_connect(f"/ws/events/{event_id}") as event_ws,
-            tc.websocket_connect(f"/ws/notifications?token={seeded['attendee_token']}") as notif_ws,
+            tc.websocket_connect("/ws/notifications") as notif_ws,
         ):
+            notif_ws.send_json({"type": "auth", "token": seeded["attendee_token"]})
+            notif_ws.send_text("ping")
+            assert notif_ws.receive_text() == "pong"
+
             resp = tc.post(
                 f"/api/v1/events/{event_id}/bookings",
                 headers=headers,
