@@ -1,4 +1,5 @@
 import uuid
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -416,6 +417,13 @@ async def test_validation_errors(
     )
     assert negative_tickets.status_code == 422
 
+    excessive_tickets = await client.post(
+        "/api/v1/events",
+        headers=headers,
+        json=event_payload(total_tickets=1_000_001),
+    )
+    assert excessive_tickets.status_code == 422
+
     empty_title = await client.post(
         "/api/v1/events",
         headers=headers,
@@ -519,6 +527,7 @@ async def test_patch_null_semantics(
 @pytest.mark.asyncio
 async def test_public_visibility_rules(
     client: AsyncClient,
+    db_session: AsyncSession,
     organizer_user: User,
     category: Category,
     event_factory: EventFactory,
@@ -528,18 +537,22 @@ async def test_public_visibility_rules(
     completed = await event_factory(organizer_user, category=category, status=EventStatus.COMPLETED)
     published = await event_factory(organizer_user, category=category, status=EventStatus.PUBLISHED)
 
-    for hidden in (draft, cancelled, completed):
-        response = await client.get(f"/api/v1/events/{hidden.id}")
-        assert response.status_code == 404
+    draft_response = await client.get(f"/api/v1/events/{draft.id}")
+    assert draft_response.status_code == 404
 
-    visible = await client.get(f"/api/v1/events/{published.id}")
-    assert visible.status_code == 200
-    assert visible.json()["id"] == str(published.id)
+    for visible_event in (published, cancelled, completed):
+        response = await client.get(f"/api/v1/events/{visible_event.id}")
+        assert response.status_code == 200
+        assert response.json()["id"] == str(visible_event.id)
+
+    published.deleted_at = datetime.now(UTC)
+    await db_session.commit()
+    deleted_response = await client.get(f"/api/v1/events/{published.id}")
+    assert deleted_response.status_code == 404
 
     catalogue = await client.get(f"/api/v1/events?category={category.slug}")
     assert catalogue.status_code == 200
-    assert catalogue.json()["total"] == 1
-    assert catalogue.json()["items"][0]["id"] == str(published.id)
+    assert catalogue.json()["total"] == 0
 
 
 @pytest.mark.asyncio

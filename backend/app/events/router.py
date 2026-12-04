@@ -151,13 +151,13 @@ async def get_dashboard_stats(
     "/events/{event_id}",
     response_model=EventDetailRead,
     status_code=status.HTTP_200_OK,
-    summary="Get a published event",
+    summary="Get an event",
 )
 async def get_event(
     event_id: uuid.UUID,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> Event:
-    """Return a published, non-deleted event; otherwise 404."""
+    """Return a non-draft, non-deleted event (published, completed, or cancelled); otherwise 404."""
     return await service.get_event_detail(db, event_id)
 
 

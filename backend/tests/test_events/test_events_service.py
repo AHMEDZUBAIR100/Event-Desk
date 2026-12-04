@@ -598,15 +598,29 @@ async def test_update_ignores_omitted_fields(
 
 
 @pytest.mark.asyncio
-async def test_get_event_detail_requires_published_status(
+async def test_get_event_detail_visibility_rules(
     db_session: AsyncSession,
     organizer_user: User,
     event_factory: EventFactory,
 ) -> None:
-    event = await event_factory(organizer_user, status=EventStatus.DRAFT)
+    draft = await event_factory(organizer_user, status=EventStatus.DRAFT)
     with pytest.raises(HTTPException) as exc_info:
-        await service.get_event_detail(db_session, event.id)
+        await service.get_event_detail(db_session, draft.id)
     assert exc_info.value.status_code == 404
+
+    completed = await event_factory(organizer_user, status=EventStatus.COMPLETED)
+    cancelled = await event_factory(organizer_user, status=EventStatus.CANCELLED)
+    published = await event_factory(organizer_user, status=EventStatus.PUBLISHED)
+
+    assert (await service.get_event_detail(db_session, completed.id)).id == completed.id
+    assert (await service.get_event_detail(db_session, cancelled.id)).id == cancelled.id
+    assert (await service.get_event_detail(db_session, published.id)).id == published.id
+
+    published.deleted_at = datetime.now(UTC)
+    await db_session.commit()
+    with pytest.raises(HTTPException) as deleted_exc:
+        await service.get_event_detail(db_session, published.id)
+    assert deleted_exc.value.status_code == 404
 
 
 @pytest.mark.asyncio
