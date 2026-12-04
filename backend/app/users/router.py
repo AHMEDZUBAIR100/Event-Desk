@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import get_current_user, ownership_check, require_role
 from app.db.session import get_db
 from app.models.user import User, UserRole
-from app.schemas.users import AdminUserUpdate, UserRead, UserUpdateMe
+from app.schemas.users import AdminUserListResponse, AdminUserUpdate, UserRead, UserUpdateMe
 from app.users import service
 
 users_router = APIRouter(prefix="/users", tags=["Users"])
@@ -49,7 +49,7 @@ async def update_me(
 
 @admin_users_router.get(
     "",
-    response_model=list[UserRead],
+    response_model=AdminUserListResponse,
     summary="List all users (Admin only)",
     status_code=status.HTTP_200_OK,
 )
@@ -67,14 +67,20 @@ async def list_users(
         int,
         Query(ge=0, description="Offset for pagination"),
     ] = 0,
-) -> list[User]:
+) -> AdminUserListResponse:
     """Lists users in the platform.
 
     By default, soft-deleted accounts are excluded unless include_deleted=True.
     """
-    return await service.admin_list_users(
+    items, total = await service.admin_list_users(
         db=db,
         include_deleted=include_deleted,
+        limit=limit,
+        offset=offset,
+    )
+    return AdminUserListResponse(
+        items=[UserRead.model_validate(user) for user in items],
+        total=total,
         limit=limit,
         offset=offset,
     )
