@@ -1,0 +1,35 @@
+services:
+  - type: web
+    name: eventdesk-backend
+    runtime: docker
+    plan: free
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /health/ready
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: DEBUG
+        value: "False"
+      - key: SQL_ECHO
+        value: "False"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: RUN_MIGRATIONS
+        value: "true"
+      - key: RUN_CELERY_IN_WEB
+        value: "true"
+      - key: SMTP_ENABLED
+        value: "False"
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL_OVERRIDE
+        sync: false
+      - key: CELERY_BROKER_URL
+        sync: false
+      - key: CELERY_RESULT_BACKEND
+        sync: false
+      - key: FRONTEND_HOST
+        sync: false
+      - key: BACKEND_CORS_ORIGINS
+        sync: false
