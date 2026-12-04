@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import service
 from app.auth.dependencies import get_current_user
+from app.core.rate_limit import rate_limit_auth
 from app.db.session import get_db
 from app.models.user import User
 from app.schemas.auth import (
@@ -24,6 +25,7 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
     response_model=UserRead,
     status_code=status.HTTP_201_CREATED,
     summary="Register a new account",
+    dependencies=[Depends(rate_limit_auth("register"))],
 )
 async def register(
     payload: RegisterRequest,
@@ -38,6 +40,7 @@ async def register(
     response_model=AuthResponse,
     status_code=status.HTTP_200_OK,
     summary="Authenticate and issue tokens",
+    dependencies=[Depends(rate_limit_auth("login"))],
 )
 async def login(
     payload: LoginRequest,
@@ -52,6 +55,7 @@ async def login(
     response_model=AuthResponse,
     status_code=status.HTTP_200_OK,
     summary="Rotate a refresh token",
+    dependencies=[Depends(rate_limit_auth("refresh"))],
 )
 async def refresh(
     payload: RefreshRequest,
