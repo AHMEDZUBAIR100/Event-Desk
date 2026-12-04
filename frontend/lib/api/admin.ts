@@ -1,5 +1,6 @@
 import { apiFetch } from "@/lib/api/client";
 import type {
+  AdminUserListResponse,
   AdminUsersQuery,
   AdminUserUpdate,
   AuditLogListResponse,
@@ -37,8 +38,10 @@ function toAuditLogsSearchParams(query: AuditLogsQuery): string {
 
 export function getAdminUsers(
   query: AdminUsersQuery = {},
-): Promise<UserRead[]> {
-  return apiFetch<UserRead[]>(`/admin/users${toAdminUsersSearchParams(query)}`);
+): Promise<AdminUserListResponse> {
+  return apiFetch<AdminUserListResponse>(
+    `/admin/users${toAdminUsersSearchParams(query)}`,
+  );
 }
 
 export function updateAdminUser(

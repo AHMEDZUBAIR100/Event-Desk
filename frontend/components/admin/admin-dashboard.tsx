@@ -40,7 +40,13 @@ import {
   updateAdminUser,
 } from "@/lib/api/admin";
 import { ApiError } from "@/lib/api/client";
-import type { UserRead, UserRole } from "@/lib/api/types";
+import {
+  createCategory,
+  createTag,
+  getCategories,
+  getTags,
+} from "@/lib/api/events";
+import type { AdminUserUpdate, UserRead, UserRole } from "@/lib/api/types";
 import { useAuth } from "@/lib/auth/auth-provider";
 import { formatEventDate, formatRole } from "@/lib/format";
 import { useDebouncedValue } from "@/lib/hooks/use-debounced-value";
@@ -48,8 +54,10 @@ import { cn } from "@/lib/utils";
 
 const USERS_LIMIT = 20;
 const AUDIT_PAGE_SIZE = 20;
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-type AdminTab = "users" | "audit" | "stats";
+type AdminTab = "users" | "taxonomy" | "audit" | "stats";
 
 const AUDIT_ACTIONS = [
   "all",
@@ -57,9 +65,13 @@ const AUDIT_ACTIONS = [
   "EVENT_UPDATE",
   "EVENT_CANCEL",
   "EVENT_DELETE",
+  "EVENT_AUTO_COMPLETE",
+  "CATEGORY_CREATE",
+  "TAG_CREATE",
   "BOOKING_CREATE",
   "BOOKING_CANCEL",
   "ADMIN_UPDATE_USER",
+  "USER_PASSWORD_CHANGE",
   "REVIEW_CREATE",
   "REVIEW_REPLY_CREATE",
   "REVIEW_UPDATE",
@@ -89,6 +101,10 @@ function UsersPanel({
   const [confirmToggleUser, setConfirmToggleUser] = useState<UserRead | null>(
     null,
   );
+  const [confirmDeleteAction, setConfirmDeleteAction] = useState<{
+    user: UserRead;
+    action: "delete" | "restore";
+  } | null>(null);
 
   const usersQuery = useQuery({
     queryKey: ["admin", "users", { includeDeleted, offset }],
@@ -108,11 +124,12 @@ function UsersPanel({
       payload,
     }: {
       userId: string;
-      payload: { role?: UserRole; is_active?: boolean };
+      payload: AdminUserUpdate;
     }) => updateAdminUser(userId, payload),
     onSuccess: (updated) => {
       toast.success(`Updated ${updated.full_name}`);
       setConfirmToggleUser(null);
+      setConfirmDeleteAction(null);
       void queryClient.invalidateQueries({ queryKey: ["admin", "users"] });
       void queryClient.invalidateQueries({ queryKey: ["admin", "audit-logs"] });
     },
@@ -125,7 +142,9 @@ function UsersPanel({
     },
   });
 
-  const users = usersQuery.data ?? [];
+  const users = usersQuery.data?.items ?? [];
+  const totalUsers = usersQuery.data?.total ?? 0;
+  const hasNext = offset + users.length < totalUsers;
 
   return (
     <section className="space-y-5" aria-labelledby="admin-users-heading">
@@ -247,18 +266,35 @@ function UsersPanel({
                       </SelectContent>
                     </Select>
 
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      className="w-full sm:w-auto"
-                      disabled={
-                        isSelf || isDeleted || updateUserMutation.isPending
-                      }
-                      onClick={() => setConfirmToggleUser(account)}
-                    >
-                      {account.is_active ? "Deactivate" : "Activate"}
-                    </Button>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        className="flex-1 sm:flex-none"
+                        disabled={
+                          isSelf || isDeleted || updateUserMutation.isPending
+                        }
+                        onClick={() => setConfirmToggleUser(account)}
+                      >
+                        {account.is_active ? "Deactivate" : "Activate"}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant={isDeleted ? "secondary" : "destructive"}
+                        size="sm"
+                        className="flex-1 sm:flex-none"
+                        disabled={isSelf || updateUserMutation.isPending}
+                        onClick={() =>
+                          setConfirmDeleteAction({
+                            user: account,
+                            action: isDeleted ? "restore" : "delete",
+                          })
+                        }
+                      >
+                        {isDeleted ? "Restore" : "Delete"}
+                      </Button>
+                    </div>
                   </div>
                 </article>
               );
@@ -345,17 +381,33 @@ function UsersPanel({
                         {formatEventDate(account.created_at)}
                       </td>
                       <td className="px-4 py-3 text-right">
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          disabled={
-                            isSelf || isDeleted || updateUserMutation.isPending
-                          }
-                          onClick={() => setConfirmToggleUser(account)}
-                        >
-                          {account.is_active ? "Deactivate" : "Activate"}
-                        </Button>
+                        <div className="inline-flex items-center justify-end gap-2">
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            disabled={
+                              isSelf || isDeleted || updateUserMutation.isPending
+                            }
+                            onClick={() => setConfirmToggleUser(account)}
+                          >
+                            {account.is_active ? "Deactivate" : "Activate"}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant={isDeleted ? "secondary" : "destructive"}
+                            size="sm"
+                            disabled={isSelf || updateUserMutation.isPending}
+                            onClick={() =>
+                              setConfirmDeleteAction({
+                                user: account,
+                                action: isDeleted ? "restore" : "delete",
+                              })
+                            }
+                          >
+                            {isDeleted ? "Restore" : "Delete"}
+                          </Button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -371,8 +423,8 @@ function UsersPanel({
         className="flex items-center justify-between text-xs text-muted-foreground"
       >
         <span>
-          Showing {users.length} user{users.length === 1 ? "" : "s"} (offset{" "}
-          {offset})
+          Showing {users.length} of {totalUsers} user
+          {totalUsers === 1 ? "" : "s"} (offset {offset})
         </span>
         <div className="flex items-center gap-2">
           <Button
@@ -390,7 +442,7 @@ function UsersPanel({
             type="button"
             variant="secondary"
             size="sm"
-            disabled={users.length < USERS_LIMIT}
+            disabled={!hasNext}
             onClick={() => setOffset((prev) => prev + USERS_LIMIT)}
           >
             Next
@@ -446,6 +498,287 @@ function UsersPanel({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <Dialog
+        open={Boolean(confirmDeleteAction)}
+        onOpenChange={(open) => {
+          if (!open && !updateUserMutation.isPending) {
+            setConfirmDeleteAction(null);
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              {confirmDeleteAction?.action === "delete"
+                ? "Soft-delete user?"
+                : "Restore user?"}
+            </DialogTitle>
+            <DialogDescription>
+              {confirmDeleteAction?.action === "delete"
+                ? `Soft-deleting ${confirmDeleteAction?.user.full_name} immediately revokes all active refresh tokens and hides the account from active queries.`
+                : `Restoring ${confirmDeleteAction?.user.full_name} clears deleted_at so the account becomes active again.`}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setConfirmDeleteAction(null)}
+              disabled={updateUserMutation.isPending}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant={
+                confirmDeleteAction?.action === "delete"
+                  ? "destructive"
+                  : "default"
+              }
+              disabled={updateUserMutation.isPending}
+              onClick={() => {
+                if (confirmDeleteAction) {
+                  updateUserMutation.mutate({
+                    userId: confirmDeleteAction.user.id,
+                    payload: {
+                      is_deleted: confirmDeleteAction.action === "delete",
+                    },
+                  });
+                }
+              }}
+            >
+              {confirmDeleteAction?.action === "delete" ? "Delete" : "Restore"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </section>
+  );
+}
+
+function TaxonomyPanel({ enabled }: { enabled: boolean }) {
+  const queryClient = useQueryClient();
+  const [categoryName, setCategoryName] = useState("");
+  const [categorySlug, setCategorySlug] = useState("");
+  const [categoryDescription, setCategoryDescription] = useState("");
+  const [tagName, setTagName] = useState("");
+  const [tagSlug, setTagSlug] = useState("");
+
+  const categoriesQuery = useQuery({
+    queryKey: ["categories"],
+    queryFn: getCategories,
+    enabled,
+  });
+
+  const tagsQuery = useQuery({
+    queryKey: ["tags"],
+    queryFn: getTags,
+    enabled,
+  });
+
+  const createCategoryMutation = useMutation({
+    mutationFn: () =>
+      createCategory({
+        name: categoryName.trim(),
+        slug: categorySlug.trim() || null,
+        description: categoryDescription.trim() || null,
+      }),
+    onSuccess: (created) => {
+      toast.success(`Category "${created.name}" created`);
+      setCategoryName("");
+      setCategorySlug("");
+      setCategoryDescription("");
+      void queryClient.invalidateQueries({ queryKey: ["categories"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin", "audit-logs"] });
+    },
+    onError: (error) => {
+      toast.error(
+        error instanceof ApiError
+          ? error.message
+          : "Could not create category.",
+      );
+    },
+  });
+
+  const createTagMutation = useMutation({
+    mutationFn: () =>
+      createTag({
+        name: tagName.trim(),
+        slug: tagSlug.trim() || null,
+      }),
+    onSuccess: (created) => {
+      toast.success(`Tag "${created.name}" created`);
+      setTagName("");
+      setTagSlug("");
+      void queryClient.invalidateQueries({ queryKey: ["tags"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin", "audit-logs"] });
+    },
+    onError: (error) => {
+      toast.error(
+        error instanceof ApiError ? error.message : "Could not create tag.",
+      );
+    },
+  });
+
+  const categories = categoriesQuery.data ?? [];
+  const tags = tagsQuery.data ?? [];
+
+  return (
+    <section className="space-y-6" aria-labelledby="admin-taxonomy-heading">
+      <div>
+        <h2
+          id="admin-taxonomy-heading"
+          className="text-section-title tracking-tight"
+        >
+          Categories &amp; tags
+        </h2>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Create event categories and tags used across the public catalogue.
+        </p>
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        <div className="space-y-4 rounded-lg border p-5">
+          <h3 className="text-sm font-medium">Categories ({categories.length})</h3>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!categoryName.trim() || createCategoryMutation.isPending) {
+                return;
+              }
+              createCategoryMutation.mutate();
+            }}
+            className="space-y-3"
+          >
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="new-category-name">Name</Label>
+                <Input
+                  id="new-category-name"
+                  placeholder="Conferences"
+                  maxLength={100}
+                  value={categoryName}
+                  onChange={(e) => setCategoryName(e.target.value)}
+                  disabled={createCategoryMutation.isPending}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="new-category-slug">Slug (optional)</Label>
+                <Input
+                  id="new-category-slug"
+                  placeholder="conferences"
+                  maxLength={120}
+                  value={categorySlug}
+                  onChange={(e) => setCategorySlug(e.target.value)}
+                  disabled={createCategoryMutation.isPending}
+                />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="new-category-description">
+                Description (optional)
+              </Label>
+              <Input
+                id="new-category-description"
+                placeholder="Talks, summits, and industry meetups"
+                value={categoryDescription}
+                onChange={(e) => setCategoryDescription(e.target.value)}
+                disabled={createCategoryMutation.isPending}
+              />
+            </div>
+            <Button
+              type="submit"
+              size="sm"
+              disabled={!categoryName.trim() || createCategoryMutation.isPending}
+            >
+              {createCategoryMutation.isPending
+                ? "Creating…"
+                : "Create category"}
+            </Button>
+          </form>
+
+          {categoriesQuery.isLoading ? (
+            <Skeleton className="h-20 w-full" />
+          ) : categories.length === 0 ? (
+            <p className="text-xs text-muted-foreground">No categories yet.</p>
+          ) : (
+            <ul className="divide-y rounded-md border text-xs">
+              {categories.map((cat) => (
+                <li
+                  key={cat.id}
+                  className="flex items-center justify-between gap-2 px-3 py-2"
+                >
+                  <span className="font-medium">{cat.name}</span>
+                  <span className="font-mono text-[11px] text-muted-foreground">
+                    {cat.slug}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div className="space-y-4 rounded-lg border p-5">
+          <h3 className="text-sm font-medium">Tags ({tags.length})</h3>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!tagName.trim() || createTagMutation.isPending) {
+                return;
+              }
+              createTagMutation.mutate();
+            }}
+            className="space-y-3"
+          >
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="new-tag-name">Name</Label>
+                <Input
+                  id="new-tag-name"
+                  placeholder="python"
+                  maxLength={50}
+                  value={tagName}
+                  onChange={(e) => setTagName(e.target.value)}
+                  disabled={createTagMutation.isPending}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="new-tag-slug">Slug (optional)</Label>
+                <Input
+                  id="new-tag-slug"
+                  placeholder="python"
+                  maxLength={60}
+                  value={tagSlug}
+                  onChange={(e) => setTagSlug(e.target.value)}
+                  disabled={createTagMutation.isPending}
+                />
+              </div>
+            </div>
+            <Button
+              type="submit"
+              size="sm"
+              disabled={!tagName.trim() || createTagMutation.isPending}
+            >
+              {createTagMutation.isPending ? "Creating…" : "Create tag"}
+            </Button>
+          </form>
+
+          {tagsQuery.isLoading ? (
+            <Skeleton className="h-20 w-full" />
+          ) : tags.length === 0 ? (
+            <p className="text-xs text-muted-foreground">No tags yet.</p>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {tags.map((tag) => (
+                <Badge key={tag.id} variant="outline">
+                  {tag.name} ({tag.slug})
+                </Badge>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
     </section>
   );
 }
@@ -458,13 +791,23 @@ function AuditLogsPanel({ enabled }: { enabled: boolean }) {
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const debouncedActorId = useDebouncedValue(actorIdInput, 300);
+  const trimmedActorId = debouncedActorId.trim();
+  const actorIdError =
+    trimmedActorId.length > 0 && !UUID_RE.test(trimmedActorId)
+      ? "Actor ID must be a valid UUID."
+      : null;
+  const dateRangeError =
+    dateFrom && dateTo && dateFrom > dateTo
+      ? "Start date cannot be after end date."
+      : null;
+  const filterValidationError = actorIdError ?? dateRangeError;
 
   const queryParams = {
     page,
     size: AUDIT_PAGE_SIZE,
     action: action === "all" ? undefined : action,
     entity_type: entityType === "all" ? undefined : entityType,
-    actor_id: debouncedActorId.trim() || undefined,
+    actor_id: trimmedActorId || undefined,
     date_from: dateFrom ? new Date(`${dateFrom}T00:00:00`).toISOString() : undefined,
     date_to: dateTo ? new Date(`${dateTo}T23:59:59.999`).toISOString() : undefined,
   };
@@ -472,7 +815,7 @@ function AuditLogsPanel({ enabled }: { enabled: boolean }) {
   const auditQuery = useQuery({
     queryKey: ["admin", "audit-logs", queryParams],
     queryFn: () => getAuditLogs(queryParams),
-    enabled,
+    enabled: enabled && !filterValidationError,
     placeholderData: keepPreviousData,
   });
 
@@ -608,6 +951,12 @@ function AuditLogsPanel({ enabled }: { enabled: boolean }) {
           />
         </div>
       </div>
+
+      {filterValidationError ? (
+        <p role="alert" className="text-xs font-medium text-destructive">
+          {filterValidationError}
+        </p>
+      ) : null}
 
       {auditQuery.isLoading ? (
         <div className="space-y-3">
@@ -837,6 +1186,7 @@ export function AdminDashboard() {
         {(
           [
             { id: "users", label: "Users" },
+            { id: "taxonomy", label: "Categories & Tags" },
             { id: "audit", label: "Audit logs" },
             { id: "stats", label: "Platform stats" },
           ] as { id: AdminTab; label: string }[]
@@ -864,6 +1214,8 @@ export function AdminDashboard() {
 
       {activeTab === "users" ? (
         <UsersPanel currentUserId={user.id} enabled={isAdmin} />
+      ) : activeTab === "taxonomy" ? (
+        <TaxonomyPanel enabled={isAdmin} />
       ) : activeTab === "audit" ? (
         <AuditLogsPanel enabled={isAdmin} />
       ) : (

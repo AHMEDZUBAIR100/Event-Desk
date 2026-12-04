@@ -224,8 +224,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get a published event
-         * @description Return a published, non-deleted event; otherwise 404.
+         * Get an event
+         * @description Return a non-draft, non-deleted event (published, completed, or cancelled); otherwise 404.
          */
         get: operations["get_event_api_v1_events__event_id__get"];
         put?: never;
@@ -593,6 +593,20 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
+         * AdminUserListResponse
+         * @description Paginated list of users returned to administrators.
+         */
+        AdminUserListResponse: {
+            /** Items */
+            items: components["schemas"]["UserRead"][];
+            /** Total */
+            total: number;
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+        };
+        /**
          * AdminUserUpdate
          * @description Schema for administrator updates to user accounts.
          */
@@ -695,7 +709,7 @@ export interface components {
         BookingCreate: {
             /**
              * Quantity
-             * @description Number of tickets to reserve (minimum 1)
+             * @description Number of tickets to reserve (1 to 10,000)
              */
             quantity: number;
         };
@@ -1435,6 +1449,16 @@ export interface components {
             size: number;
             /** Average Rating */
             average_rating?: number | null;
+            /**
+             * Viewer Can Review
+             * @default false
+             */
+            viewer_can_review: boolean;
+            /**
+             * Viewer Has Reviewed
+             * @default false
+             */
+            viewer_has_reviewed: boolean;
         };
         /**
          * ReviewRead
@@ -1887,7 +1911,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["UserRead"][];
+                    "application/json": components["schemas"]["AdminUserListResponse"];
                 };
             };
             /** @description Validation Error */

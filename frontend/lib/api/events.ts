@@ -1,5 +1,6 @@
 import { apiFetch } from "@/lib/api/client";
 import type {
+  CategoryCreate,
   CategoryRead,
   DashboardStatsResponse,
   EventCreate,
@@ -10,6 +11,7 @@ import type {
   EventUpdate,
   ManagedEventsQuery,
   OrganizerEventListResponse,
+  TagCreate,
   TagRead,
 } from "@/lib/api/types";
 
@@ -51,8 +53,22 @@ export function getCategories(): Promise<CategoryRead[]> {
   return apiFetch<CategoryRead[]>("/categories");
 }
 
+export function createCategory(payload: CategoryCreate): Promise<CategoryRead> {
+  return apiFetch<CategoryRead>("/categories", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
 export function getTags(): Promise<TagRead[]> {
   return apiFetch<TagRead[]>("/tags");
+}
+
+export function createTag(payload: TagCreate): Promise<TagRead> {
+  return apiFetch<TagRead>("/tags", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }
 
 function toManagedSearchParams(query: ManagedEventsQuery): string {

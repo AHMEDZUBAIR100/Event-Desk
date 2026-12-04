@@ -28,7 +28,9 @@ export type DashboardStatsResponse =
 export type EventSortField = components["schemas"]["EventSortField"];
 export type SortOrder = components["schemas"]["SortOrder"];
 export type CategoryRead = components["schemas"]["CategoryRead"];
+export type CategoryCreate = components["schemas"]["CategoryCreate"];
 export type TagRead = components["schemas"]["TagRead"];
+export type TagCreate = components["schemas"]["TagCreate"];
 
 export type BookingCreate = components["schemas"]["BookingCreate"];
 export type BookingRead = components["schemas"]["BookingRead"];
@@ -41,6 +43,9 @@ export type EventBookingListResponse =
   components["schemas"]["EventBookingListResponse"];
 
 export type AdminUserUpdate = components["schemas"]["AdminUserUpdate"];
+export type AdminUserListResponse =
+  components["schemas"]["AdminUserListResponse"];
+export type UserUpdateMe = components["schemas"]["UserUpdateMe"];
 
 export type ReviewAuthorRef = components["schemas"]["ReviewAuthorRef"];
 export type ReviewCreate = components["schemas"]["ReviewCreate"];
