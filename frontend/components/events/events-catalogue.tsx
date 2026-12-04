@@ -38,6 +38,8 @@ export function EventsCatalogue() {
   const [filters, setFilters] = useState<CatalogueFilters>(emptyFilters);
   const [page, setPage] = useState(1);
   const debouncedSearch = useDebouncedValue(filters.search, 300);
+  const debouncedPriceMin = useDebouncedValue(filters.priceMin, 300);
+  const debouncedPriceMax = useDebouncedValue(filters.priceMax, 300);
 
   const categoriesQuery = useQuery({
     queryKey: ["categories"],
@@ -51,6 +53,29 @@ export function EventsCatalogue() {
     staleTime: 5 * 60_000,
   });
 
+  const parsedPriceMin = parsePrice(debouncedPriceMin);
+  const parsedPriceMax = parsePrice(debouncedPriceMax);
+  const invalidMinPrice =
+    debouncedPriceMin.trim().length > 0 && parsedPriceMin === undefined;
+  const invalidMaxPrice =
+    debouncedPriceMax.trim().length > 0 && parsedPriceMax === undefined;
+  const priceRangeError =
+    parsedPriceMin !== undefined &&
+    parsedPriceMax !== undefined &&
+    parsedPriceMin > parsedPriceMax;
+  const dateRangeError = Boolean(
+    filters.dateFrom && filters.dateTo && filters.dateFrom > filters.dateTo,
+  );
+  const filterValidationMessage =
+    invalidMinPrice || invalidMaxPrice
+      ? "Enter valid non-negative price amounts."
+      : priceRangeError
+        ? "Minimum price cannot exceed maximum price."
+        : dateRangeError
+          ? "Start date cannot be after end date."
+          : null;
+  const hasRangeError = Boolean(filterValidationMessage);
+
   const query = useMemo<EventQuery>(
     () => ({
       page,
@@ -60,8 +85,8 @@ export function EventsCatalogue() {
       tag: filters.tags.length > 0 ? filters.tags : undefined,
       date_from: toIsoStart(filters.dateFrom),
       date_to: toIsoEnd(filters.dateTo),
-      price_min: parsePrice(filters.priceMin),
-      price_max: parsePrice(filters.priceMax),
+      price_min: parsedPriceMin,
+      price_max: parsedPriceMax,
       sort: filters.sort,
       order: filters.order,
     }),
@@ -72,8 +97,8 @@ export function EventsCatalogue() {
       filters.tags,
       filters.dateFrom,
       filters.dateTo,
-      filters.priceMin,
-      filters.priceMax,
+      parsedPriceMin,
+      parsedPriceMax,
       filters.sort,
       filters.order,
     ],
@@ -82,6 +107,7 @@ export function EventsCatalogue() {
   const eventsQuery = useQuery({
     queryKey: ["events", query],
     queryFn: () => getEvents(query),
+    enabled: !hasRangeError,
     placeholderData: keepPreviousData,
   });
 
@@ -129,6 +155,11 @@ export function EventsCatalogue() {
           onReset={resetFilters}
           activeCount={activeCount}
         />
+        {filterValidationMessage ? (
+          <p role="alert" className="mt-2 text-xs font-medium text-destructive">
+            {filterValidationMessage}
+          </p>
+        ) : null}
       </div>
 
       <div className="mt-8 flex items-baseline justify-between gap-4 border-b pb-4">

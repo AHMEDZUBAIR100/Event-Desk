@@ -3,7 +3,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Loader2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
@@ -39,36 +39,60 @@ import {
 } from "@/lib/api/events";
 import type { OrganizerEventRead } from "@/lib/api/types";
 
-const eventFormSchema = z.object({
-  title: z
-    .string()
-    .trim()
-    .min(1, "Title is required.")
-    .max(255, "Title cannot exceed 255 characters."),
-  description: z.string().trim().min(1, "Description is required."),
-  venue: z
-    .string()
-    .trim()
-    .min(1, "Venue is required.")
-    .max(255, "Venue cannot exceed 255 characters."),
-  starts_at: z.string().min(1, "Start date and time are required."),
-  price: z
-    .string()
-    .trim()
-    .refine(
-      (val) => /^\d+(\.\d{1,2})?$/.test(val) && Number(val) >= 0,
-      "Enter a valid non-negative price (e.g. 49.00).",
-    ),
-  total_tickets: z.coerce
-    .number()
-    .int("Must be a whole number.")
-    .min(0, "Total tickets cannot be negative."),
-  category_id: z.string(),
-  status: z.enum(["draft", "published"]),
-  tag_ids: z.array(z.string()),
-});
+const MAX_EVENT_PRICE = 99_999_999.99;
+const MAX_TOTAL_TICKETS = 1_000_000;
 
-type EventFormValues = z.infer<typeof eventFormSchema>;
+function createEventFormSchema(minTickets: number) {
+  return z.object({
+    title: z
+      .string()
+      .trim()
+      .min(1, "Title is required.")
+      .max(255, "Title cannot exceed 255 characters."),
+    description: z.string().trim().min(1, "Description is required."),
+    venue: z
+      .string()
+      .trim()
+      .min(1, "Venue is required.")
+      .max(255, "Venue cannot exceed 255 characters."),
+    starts_at: z.string().min(1, "Start date and time are required."),
+    price: z
+      .string()
+      .trim()
+      .refine(
+        (val) =>
+          /^\d+(\.\d{1,2})?$/.test(val) &&
+          Number.isFinite(Number(val)) &&
+          Number(val) >= 0 &&
+          Number(val) <= MAX_EVENT_PRICE,
+        "Enter a valid price between 0.00 and 99,999,999.99.",
+      ),
+    total_tickets: z
+      .string()
+      .trim()
+      .min(1, "Total tickets is required.")
+      .refine(
+        (val) => /^\d+$/.test(val),
+        "Must be a non-negative whole number.",
+      )
+      .refine(
+        (val) => {
+          const parsed = Number(val);
+          return Number.isSafeInteger(parsed) && parsed <= MAX_TOTAL_TICKETS;
+        },
+        `Total tickets cannot exceed ${MAX_TOTAL_TICKETS.toLocaleString()}.`,
+      )
+      .refine(
+        (val) => Number(val) >= minTickets,
+        `Total tickets cannot be lower than the ${minTickets} ticket(s) already sold.`,
+      ),
+    category_id: z.string(),
+    status: z.enum(["draft", "published"]),
+    tag_ids: z.array(z.string()),
+  });
+}
+
+type EventFormValues = z.infer<ReturnType<typeof createEventFormSchema>>;
 
 function toLocalDateTimeInput(isoString?: string): string {
   const date = isoString
@@ -106,15 +130,18 @@ export function EventFormDialog({
     enabled: open,
   });
 
+  const minTickets = event?.tickets_sold ?? 0;
+  const schema = useMemo(() => createEventFormSchema(minTickets), [minTickets]);
+
   const form = useForm<EventFormValues>({
-    resolver: zodResolver(eventFormSchema),
+    resolver: zodResolver(schema),
     defaultValues: {
       title: "",
       description: "",
       venue: "",
       starts_at: toLocalDateTimeInput(),
       price: "25.00",
-      total_tickets: 50,
+      total_tickets: "50",
       category_id: "none",
       status: "draft",
       tag_ids: [],
@@ -131,7 +158,7 @@ export function EventFormDialog({
         venue: event.venue,
         starts_at: toLocalDateTimeInput(event.starts_at),
         price: event.price,
-        total_tickets: event.total_tickets,
+        total_tickets: String(event.total_tickets),
         category_id: event.category_id ?? "none",
         status: event.status === "published" ? "published" : "draft",
         tag_ids: event.tags?.map((t) => t.id) ?? [],
@@ -143,7 +170,7 @@ export function EventFormDialog({
         venue: "",
         starts_at: toLocalDateTimeInput(),
         price: "25.00",
-        total_tickets: 50,
+        total_tickets: "50",
         category_id: "none",
         status: "draft",
         tag_ids: [],
@@ -160,6 +187,7 @@ export function EventFormDialog({
       const isoStartsAt = parsedDate.toISOString();
       const categoryId =
         values.category_id === "none" ? null : values.category_id;
+      const totalTickets = Number(values.total_tickets);
 
       if (event) {
         return updateEvent(event.id, {
@@ -168,7 +196,7 @@ export function EventFormDialog({
           venue: values.venue,
           starts_at: isoStartsAt,
           price: values.price,
-          total_tickets: values.total_tickets,
+          total_tickets: totalTickets,
           category_id: categoryId,
           tag_ids: values.tag_ids,
           ...(event.status === "draft" && values.status === "published"
@@ -183,7 +211,7 @@ export function EventFormDialog({
         venue: values.venue,
         starts_at: isoStartsAt,
         price: values.price,
-        total_tickets: values.total_tickets,
+        total_tickets: totalTickets,
         category_id: categoryId,
         status: values.status,
         tag_ids: values.tag_ids,
@@ -381,7 +409,8 @@ export function EventFormDialog({
               <Input
                 id="event-total-tickets"
                 type="number"
-                min={event ? event.tickets_sold : 0}
+                min={minTickets}
+                max={MAX_TOTAL_TICKETS}
                 aria-invalid={Boolean(form.formState.errors.total_tickets)}
                 aria-describedby={
                   form.formState.errors.total_tickets
