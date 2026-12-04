@@ -36,10 +36,6 @@ export function getMyBookings(
   );
 }
 
-export function getBooking(bookingId: string): Promise<BookingRead> {
-  return apiFetch<BookingRead>(`/bookings/${bookingId}`);
-}
-
 export function cancelBooking(bookingId: string): Promise<BookingRead> {
   return apiFetch<BookingRead>(`/bookings/${bookingId}`, {
     method: "DELETE",
