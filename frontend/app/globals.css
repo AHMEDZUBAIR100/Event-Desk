@@ -26,6 +26,9 @@
     --ring: 0 0% 20%;
     --surface: 0 0% 98%;
     --radius: 0.5rem;
+    --font-inter:
+      ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+      Roboto, sans-serif;
   }
 
   .dark {
