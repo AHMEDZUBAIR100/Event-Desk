@@ -47,6 +47,7 @@ def downgrade() -> None:
         table_name="reviews",
         postgresql_where=sa.text("parent_id IS NULL AND deleted_at IS NULL"),
     )
+    op.execute("DELETE FROM reviews WHERE parent_id IS NOT NULL OR rating IS NULL")
     op.drop_constraint("ck_reviews_rating_range", "reviews", type_="check")
     op.create_check_constraint(
         "ck_reviews_rating_range",
