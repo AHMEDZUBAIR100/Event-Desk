@@ -14,10 +14,12 @@ from app.bookings import hooks
 from app.models.audit import AuditLog
 from app.models.booking import Booking, BookingStatus
 from app.models.event import Event, EventStatus
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.schemas.bookings import BookingCreate
 
 logger = logging.getLogger(__name__)
+
+_MAX_BOOKING_TOTAL_PRICE = Decimal("999999999999.99")
 
 #: Relations needed by BookingRead. Uses selectinload so row-locking queries
 #: never lock foreign tables.
@@ -60,9 +62,11 @@ async def _load_booking_with_event(
     """Load an active (non-deleted) booking with its event summary."""
     stmt: Select[tuple[Booking]] = (
         select(Booking)
+        .join(Event, Booking.event_id == Event.id)
         .where(
             Booking.id == booking_id,
             Booking.deleted_at.is_(None),
+            Event.deleted_at.is_(None),
         )
         .options(*_BOOKING_LOAD_OPTIONS)
     )
@@ -149,9 +153,16 @@ async def create_booking(
         )
 
     try:
+        total_price = (event.price * payload.quantity).quantize(Decimal("0.01"))
+        if total_price > _MAX_BOOKING_TOTAL_PRICE:
+            await db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Booking total price exceeds the maximum supported amount.",
+            )
+
         event.tickets_available -= payload.quantity
         event.updated_at = now
-        total_price = (event.price * payload.quantity).quantize(Decimal("0.01"))
 
         booking = Booking(
             user_id=current_user.id,
@@ -215,11 +226,17 @@ async def list_my_bookings(
     conditions = [
         Booking.user_id == user_id,
         Booking.deleted_at.is_(None),
+        Event.deleted_at.is_(None),
     ]
     if booking_status is not None:
         conditions.append(Booking.status == booking_status)
 
-    count_stmt = select(func.count(Booking.id)).where(*conditions)
+    count_stmt = (
+        select(func.count(Booking.id))
+        .select_from(Booking)
+        .join(Event, Booking.event_id == Event.id)
+        .where(*conditions)
+    )
     total = int((await db.execute(count_stmt)).scalar_one())
     if total == 0:
         return [], 0
@@ -227,6 +244,7 @@ async def list_my_bookings(
     offset = (page - 1) * size
     items_stmt = (
         select(Booking)
+        .join(Event, Booking.event_id == Event.id)
         .where(*conditions)
         .options(*_BOOKING_LOAD_OPTIONS)
         .order_by(Booking.created_at.desc(), Booking.id.desc())
@@ -326,7 +344,9 @@ async def cancel_booking(
 
     # Acquire locks in global order: Event -> Booking.
     event = (
-        await db.execute(select(Event).where(Event.id == event_id).with_for_update())
+        await db.execute(
+            select(Event).where(Event.id == event_id, Event.deleted_at.is_(None)).with_for_update()
+        )
     ).scalar_one_or_none()
     if event is None:
         await db.rollback()
@@ -357,8 +377,22 @@ async def cancel_booking(
         await db.rollback()
         return await _load_booking_with_event(db, booking_id, populate_existing=True)
 
+    now = datetime.now(UTC)
+    if current_user.role != UserRole.ADMIN:
+        if event.status != EventStatus.PUBLISHED:
+            await db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Bookings for non-published events cannot be cancelled.",
+            )
+        if _ensure_utc(event.starts_at) <= now:
+            await db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Bookings cannot be cancelled after the event has started.",
+            )
+
     try:
-        now = datetime.now(UTC)
         booking.status = BookingStatus.CANCELLED
         booking.updated_at = now
         event.tickets_available += booking.quantity
@@ -394,6 +428,7 @@ async def cancel_booking(
         user_id=booking_owner_id,
         event_id=event_id,
         quantity=quantity_released,
+        event_title=loaded.event.title,
     )
     await _dispatch_post_commit(
         hooks.on_event_availability_changed,
