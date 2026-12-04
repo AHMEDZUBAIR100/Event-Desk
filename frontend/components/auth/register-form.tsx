@@ -101,7 +101,16 @@ export function RegisterForm() {
         password: values.password,
         role: values.role,
       });
+    } catch (error) {
+      setFormError(
+        error instanceof ApiError
+          ? error.message
+          : "Could not create your account. Please try again.",
+      );
+      return;
+    }
 
+    try {
       const auth = await loginRequest({
         email: values.email,
         password: values.password,
@@ -110,12 +119,9 @@ export function RegisterForm() {
       login(auth);
       toast.success("Account created");
       router.replace("/events");
-    } catch (error) {
-      setFormError(
-        error instanceof ApiError
-          ? error.message
-          : "Could not create your account. Please try again.",
-      );
+    } catch {
+      toast.success("Account created. Please sign in.");
+      router.replace("/login");
     }
   }
 
