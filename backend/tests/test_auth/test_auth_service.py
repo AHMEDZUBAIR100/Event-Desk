@@ -9,6 +9,7 @@ from app.auth.token_service import (
     InvalidRefreshTokenError,
     create_refresh_token,
     get_refresh_token,
+    prune_expired_refresh_tokens,
     revoke_refresh_token,
     rotate_refresh_token,
 )
@@ -130,3 +131,31 @@ async def test_concurrent_rotation_allows_exactly_one_success(
 
     assert results.count(True) == 1
     assert results.count(False) == 1
+
+
+@pytest.mark.asyncio
+async def test_prune_expired_refresh_tokens_deletes_only_old_expired(
+    db_session,
+    attendee_user: User,
+) -> None:
+    """prune_expired_refresh_tokens removes tokens expired >7 days ago and preserves recent ones."""
+    raw_old, _ = await create_refresh_token(
+        db_session,
+        attendee_user.id,
+        expires_delta=timedelta(days=-10),
+    )
+    raw_recent, _ = await create_refresh_token(
+        db_session,
+        attendee_user.id,
+        expires_delta=timedelta(days=-2),
+    )
+    raw_active, _ = await create_refresh_token(db_session, attendee_user.id)
+    await db_session.commit()
+
+    deleted = await prune_expired_refresh_tokens(db_session, older_than_days=7)
+    await db_session.commit()
+    assert deleted >= 1
+
+    assert await get_refresh_token(db_session, raw_old, include_revoked=True) is None
+    assert await get_refresh_token(db_session, raw_recent, include_revoked=True) is not None
+    assert await get_refresh_token(db_session, raw_active, include_revoked=True) is not None

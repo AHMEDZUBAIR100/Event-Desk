@@ -2,7 +2,7 @@ import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -116,8 +116,18 @@ async def rotate_refresh_token(
     responsible for committing the transaction. Raises ``InvalidRefreshTokenError``
     for missing, revoked, expired, or inactive-owner tokens.
     """
-    token = await get_refresh_token(db, raw_token, for_update=True)
+    token = await get_refresh_token(
+        db,
+        raw_token,
+        include_revoked=True,
+        for_update=True,
+    )
     if token is None:
+        raise InvalidRefreshTokenError
+
+    if token.revoked:
+        await revoke_user_tokens(db, token.user_id)
+        await db.commit()
         raise InvalidRefreshTokenError
 
     if token.expires_at <= datetime.now(UTC):
@@ -130,3 +140,15 @@ async def rotate_refresh_token(
     token.revoked = True
     new_raw_token, new_token = await create_refresh_token(db, user.id)
     return new_raw_token, new_token, user
+
+
+async def prune_expired_refresh_tokens(
+    db: AsyncSession,
+    *,
+    older_than_days: int = 7,
+) -> int:
+    """Delete refresh tokens expired for more than ``older_than_days`` days."""
+    cutoff = datetime.now(UTC) - timedelta(days=older_than_days)
+    stmt = delete(RefreshToken).where(RefreshToken.expires_at < cutoff)
+    result = await db.execute(stmt)
+    return int(result.rowcount or 0)
