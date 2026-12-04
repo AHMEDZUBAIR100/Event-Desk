@@ -73,11 +73,12 @@ export function NotificationBell() {
 
   const wsUrl =
     isAuthenticated && accessToken
-      ? `${getWebSocketBaseUrl()}/ws/notifications?token=${encodeURIComponent(accessToken)}`
+      ? `${getWebSocketBaseUrl()}/ws/notifications`
       : null;
 
   useWebSocket<NotificationRead>(wsUrl, {
     enabled: Boolean(wsUrl),
+    authToken: accessToken,
     onMessage: handleLiveNotification,
   });
 

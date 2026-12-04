@@ -6,6 +6,7 @@ export type WebSocketStatus = "idle" | "connecting" | "open" | "closed";
 
 export type UseWebSocketOptions<T> = {
   enabled?: boolean;
+  authToken?: string | null;
   onMessage?: (data: T) => void;
   maxRetries?: number;
   baseDelayMs?: number;
@@ -38,6 +39,7 @@ export function useWebSocket<T = unknown>(
 ): UseWebSocketResult {
   const {
     enabled = true,
+    authToken = null,
     onMessage,
     maxRetries = 10,
     baseDelayMs = 1_000,
@@ -49,9 +51,20 @@ export function useWebSocket<T = unknown>(
   const [reconnectCount, setReconnectCount] = useState(0);
 
   const onMessageRef = useRef(onMessage);
+  const authTokenRef = useRef(authToken);
+  const socketRef = useRef<WebSocket | null>(null);
+
   useEffect(() => {
     onMessageRef.current = onMessage;
   }, [onMessage]);
+
+  useEffect(() => {
+    authTokenRef.current = authToken;
+    const ws = socketRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN && authToken) {
+      ws.send(JSON.stringify({ type: "auth", token: authToken }));
+    }
+  }, [authToken]);
 
   useEffect(() => {
     if (!enabled || !url) {
@@ -84,6 +97,7 @@ export function useWebSocket<T = unknown>(
       setStatus("connecting");
       const ws = new WebSocket(url);
       socket = ws;
+      socketRef.current = ws;
 
       ws.onopen = () => {
         if (disposed) {
@@ -91,6 +105,11 @@ export function useWebSocket<T = unknown>(
           return;
         }
         attempt = 0;
+        if (authTokenRef.current) {
+          ws.send(
+            JSON.stringify({ type: "auth", token: authTokenRef.current }),
+          );
+        }
         setStatus("open");
 
         if (pingTimer !== null) {
@@ -163,6 +182,7 @@ export function useWebSocket<T = unknown>(
         socket.close(1000, "Component unmounted");
       }
       socket = null;
+      socketRef.current = null;
     };
   }, [url, enabled, maxRetries, baseDelayMs, maxDelayMs, pingIntervalMs]);
 
