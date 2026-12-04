@@ -33,6 +33,12 @@ async def get_current_user(
             settings.SECRET_KEY,
             algorithms=[settings.ALGORITHM],
         )
+        if payload.get("type") != "access":
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid token type.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
         user_id_str: str | None = payload.get("sub")
         if not user_id_str:
             raise HTTPException(
@@ -76,6 +82,19 @@ async def get_current_user(
         )
 
     return user
+
+
+async def get_optional_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(security_scheme),
+    db: AsyncSession = Depends(get_db),
+) -> User | None:
+    """Return the authenticated active user if a valid access token is provided, else None."""
+    if credentials is None or not credentials.credentials:
+        return None
+    try:
+        return await get_current_user(credentials=credentials, db=db)
+    except HTTPException:
+        return None
 
 
 async def get_current_active_user(

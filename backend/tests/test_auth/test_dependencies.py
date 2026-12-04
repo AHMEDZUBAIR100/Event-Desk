@@ -11,9 +11,15 @@ from app.core.config import settings
 from app.models.user import User, UserRole
 
 
-def create_token(user_id: uuid.UUID, expires_delta: timedelta | None = None) -> str:
+def create_token(
+    user_id: uuid.UUID,
+    expires_delta: timedelta | None = None,
+    token_type: str | None = "access",
+) -> str:
     expire = datetime.now(UTC) + (expires_delta or timedelta(minutes=15))
-    to_encode = {"sub": str(user_id), "exp": expire}
+    to_encode: dict[str, object] = {"sub": str(user_id), "exp": expire}
+    if token_type is not None:
+        to_encode["type"] = token_type
     return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
 
@@ -52,6 +58,17 @@ async def test_get_current_user_expired_token(db_session: AsyncSession) -> None:
         await get_current_user(credentials=credentials, db=db_session)
     assert exc_info.value.status_code == 401
     assert "expired" in exc_info.value.detail.lower()
+
+
+@pytest.mark.asyncio
+async def test_get_current_user_rejects_non_access_token_type(db_session: AsyncSession) -> None:
+    """Tokens missing type='access' or using another type are rejected with 401."""
+    user_id = uuid.uuid4()
+    for bad_type in (None, "refresh", "other"):
+        token = create_token(user_id, token_type=bad_type)
+        with pytest.raises(HTTPException) as exc_info:
+            await get_current_user(credentials=DummyCredentials(token), db=db_session)
+        assert exc_info.value.status_code == 401
 
 
 @pytest.mark.asyncio

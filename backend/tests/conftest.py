@@ -78,7 +78,10 @@ async def _create_test_user_record(
     await db.commit()
     await db.refresh(user)
 
-    token = create_access_token(user.id)
+    token = create_access_token(
+        user.id,
+        extra_claims={"role": role.value, "type": "access"},
+    )
     # Dynamically bind convenient testing attributes
     user.token = token  # type: ignore[attr-defined]
     user.headers = {"Authorization": f"Bearer {token}"}  # type: ignore[attr-defined]
