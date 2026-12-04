@@ -400,3 +400,139 @@ async def test_cancel_booking_is_idempotent_and_restores_tickets_once(
     )
     assert len(cancel_audits) == 1
     assert cancel_hooks == ["cancelled", "availability"]
+
+
+@pytest.mark.asyncio
+async def test_cancel_booking_restrictions_for_past_completed_and_deleted_events(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    attendee_user: User,
+    admin_user: User,
+    make_event: Any,
+) -> None:
+    """Attendees cannot cancel bookings on past, non-published, or deleted events; admins can override non-deleted."""
+    past_event = await make_event(total_tickets=10)
+    completed_event = await make_event(total_tickets=10)
+    deleted_event = await make_event(total_tickets=10)
+
+    b_past = (
+        await client.post(
+            f"/api/v1/events/{past_event.id}/bookings",
+            headers=attendee_user.headers,  # type: ignore[attr-defined]
+            json={"quantity": 1},
+        )
+    ).json()["id"]
+    b_completed = (
+        await client.post(
+            f"/api/v1/events/{completed_event.id}/bookings",
+            headers=attendee_user.headers,  # type: ignore[attr-defined]
+            json={"quantity": 1},
+        )
+    ).json()["id"]
+    b_deleted = (
+        await client.post(
+            f"/api/v1/events/{deleted_event.id}/bookings",
+            headers=attendee_user.headers,  # type: ignore[attr-defined]
+            json={"quantity": 1},
+        )
+    ).json()["id"]
+
+    past_event.starts_at = datetime.now(UTC) - timedelta(hours=1)
+    completed_event.status = EventStatus.COMPLETED
+    deleted_event.deleted_at = datetime.now(UTC)
+    await db_session.commit()
+
+    past_resp = await client.delete(
+        f"/api/v1/bookings/{b_past}",
+        headers=attendee_user.headers,  # type: ignore[attr-defined]
+    )
+    assert past_resp.status_code == 409
+
+    comp_resp = await client.delete(
+        f"/api/v1/bookings/{b_completed}",
+        headers=attendee_user.headers,  # type: ignore[attr-defined]
+    )
+    assert comp_resp.status_code == 409
+
+    del_resp = await client.delete(
+        f"/api/v1/bookings/{b_deleted}",
+        headers=attendee_user.headers,  # type: ignore[attr-defined]
+    )
+    assert del_resp.status_code == 404
+
+    # Admin can still cancel a booking on a past/completed non-deleted event.
+    admin_past = await client.delete(
+        f"/api/v1/bookings/{b_past}",
+        headers=admin_user.headers,  # type: ignore[attr-defined]
+    )
+    assert admin_past.status_code == 200
+    assert admin_past.json()["status"] == BookingStatus.CANCELLED.value
+
+
+@pytest.mark.asyncio
+async def test_booking_quantity_and_large_total_price_bounds(
+    client: AsyncClient,
+    attendee_user: User,
+    make_event: Any,
+) -> None:
+    """Booking quantity > 10_000 is rejected with 422; large valid bookings within Numeric(14,2) succeed."""
+    event = await make_event(total_tickets=20_000, price=Decimal("99999999.99"))
+
+    too_many = await client.post(
+        f"/api/v1/events/{event.id}/bookings",
+        headers=attendee_user.headers,  # type: ignore[attr-defined]
+        json={"quantity": 10_001},
+    )
+    assert too_many.status_code == 422
+
+    # 10_000 * 99_999_999.99 = 999_999_999_900.00 fits inside Numeric(14, 2) without 500.
+    max_valid = await client.post(
+        f"/api/v1/events/{event.id}/bookings",
+        headers=attendee_user.headers,  # type: ignore[attr-defined]
+        json={"quantity": 10_000},
+    )
+    assert max_valid.status_code == 201
+    assert max_valid.json()["total_price"] == "999999999900.00"
+
+
+@pytest.mark.asyncio
+async def test_booking_queries_exclude_soft_deleted_events(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    attendee_user: User,
+    make_event: Any,
+) -> None:
+    """GET /bookings/me and GET /bookings/{id} hide bookings for soft-deleted events."""
+    active_ev = await make_event(total_tickets=10)
+    deleted_ev = await make_event(total_tickets=10)
+
+    b_active = (
+        await client.post(
+            f"/api/v1/events/{active_ev.id}/bookings",
+            headers=attendee_user.headers,  # type: ignore[attr-defined]
+            json={"quantity": 1},
+        )
+    ).json()["id"]
+    b_deleted_ev = (
+        await client.post(
+            f"/api/v1/events/{deleted_ev.id}/bookings",
+            headers=attendee_user.headers,  # type: ignore[attr-defined]
+            json={"quantity": 1},
+        )
+    ).json()["id"]
+
+    deleted_ev.deleted_at = datetime.now(UTC)
+    await db_session.commit()
+
+    my_bookings = await client.get(
+        "/api/v1/bookings/me",
+        headers=attendee_user.headers,  # type: ignore[attr-defined]
+    )
+    assert my_bookings.status_code == 200
+    assert [item["id"] for item in my_bookings.json()["items"]] == [b_active]
+
+    single_deleted = await client.get(
+        f"/api/v1/bookings/{b_deleted_ev}",
+        headers=attendee_user.headers,  # type: ignore[attr-defined]
+    )
+    assert single_deleted.status_code == 404

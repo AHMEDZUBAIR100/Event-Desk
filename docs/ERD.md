@@ -84,7 +84,7 @@ erDiagram
         uuid user_id FK
         uuid event_id FK
         integer quantity "CHECK > 0"
-        numeric total_price "NUMERIC(10,2)"
+        numeric total_price "NUMERIC(14,2)"
         string status "ENUM: pending, confirmed, cancelled"
         timestamp created_at
         timestamp updated_at

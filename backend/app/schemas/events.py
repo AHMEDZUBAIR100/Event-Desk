@@ -99,7 +99,7 @@ class EventBase(BaseModel):
     venue: str = Field(..., min_length=1, max_length=255)
     starts_at: datetime
     price: Decimal = Field(..., ge=0, max_digits=10, decimal_places=2)
-    total_tickets: int = Field(..., ge=0)
+    total_tickets: int = Field(..., ge=0, le=1_000_000)
 
 
 class EventCreate(EventBase):
@@ -145,7 +145,7 @@ class EventUpdate(BaseModel):
     venue: str | None = Field(default=None, min_length=1, max_length=255)
     starts_at: datetime | None = None
     price: Decimal | None = Field(default=None, ge=0, max_digits=10, decimal_places=2)
-    total_tickets: int | None = Field(default=None, ge=0)
+    total_tickets: int | None = Field(default=None, ge=0, le=1_000_000)
     status: EventStatus | None = None
     tag_ids: list[uuid.UUID] | None = None
 

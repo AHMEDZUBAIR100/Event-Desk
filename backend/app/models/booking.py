@@ -51,7 +51,7 @@ class Booking(Base, TimestampMixin, SoftDeleteMixin):
         nullable=False,
     )
     total_price: Mapped[Decimal] = mapped_column(
-        Numeric(10, 2),
+        Numeric(14, 2),
         nullable=False,
     )
     status: Mapped[BookingStatus] = mapped_column(

@@ -15,7 +15,8 @@ class BookingCreate(BaseModel):
     quantity: int = Field(
         ...,
         ge=1,
-        description="Number of tickets to reserve (minimum 1)",
+        le=10_000,
+        description="Number of tickets to reserve (1 to 10,000)",
     )
 
 
